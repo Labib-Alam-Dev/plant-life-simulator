@@ -1,0 +1,251 @@
+//! What the screens show, gathered once a frame so that no panel has to look into the world itself.
+
+use bevy::prelude::*;
+use session::{Clock, Game, Overlay, View};
+use world::{DAY, NONE, Outcome, Plant, World, event, stage};
+
+use crate::{
+    menu::Choice,
+    pages::Pages,
+    pick::Picking,
+    settings::Settings,
+    shape::{self, Cut, Shape},
+    words::{self, Danger, Need, Vitals},
+};
+
+#[derive(Resource, Default)]
+pub struct Facts {
+    pub outcome: Option<Outcome>,
+    pub seed: u32,
+    /// Hours since the world began.
+    pub tick: u32,
+    /// Days since the player's seed was planted, from 1.
+    pub day: u32,
+    pub hour: u32,
+    pub daylight: f32,
+    pub rain: f32,
+    pub wind: f32,
+    pub saplings: u32,
+
+    pub paused: bool,
+    pub speed: usize,
+    pub underground: bool,
+    pub overlay: Overlay,
+    pub muted: bool,
+    /// Species chosen on the main menu.
+    pub chosen: u32,
+
+    pub me: Plant,
+    pub kind_name: &'static str,
+    pub shape: Shape,
+    pub limiting: Option<Need>,
+    pub danger: Option<Danger>,
+    pub picked: Option<Picked>,
+    /// The cut waits for the player to say yes.
+    pub confirm_cut: bool,
+
+    pub other: Option<Other>,
+    /// Another tree of the player's kind is there to learn from.
+    pub teacher_alive: bool,
+}
+
+/// The picked piece of the player's plant.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Picked {
+    pub node: usize,
+    pub is_root: bool,
+    pub growing: bool,
+    /// The first piece of the stem or the roots, which can't be cut.
+    pub is_base: bool,
+    pub leaf_beyond: f32,
+    pub cut: Cut,
+}
+
+/// The wild plant being inspected.
+#[derive(Clone)]
+pub struct Other {
+    pub id: u32,
+    pub plant: Plant,
+    pub yours: bool,
+    pub same_kind: bool,
+    pub shape: Shape,
+}
+
+/// What happened to the player's plant so far, for the end screen and for things said only once.
+#[derive(Resource)]
+pub struct Story {
+    /// Hours in which each need held the plant back, in the order of `words::NEEDS`.
+    limited: [u32; 4],
+    last_health: f32,
+    health_loss: f32,
+    /// The last shape while alive, because dead plants fall apart.
+    pub shape: Shape,
+    pub adults: Option<Shape>,
+}
+
+impl Default for Story {
+    fn default() -> Self {
+        Self { limited: [0; 4], last_health: 1.0, health_loss: 0.0, shape: Shape::default(), adults: None }
+    }
+}
+
+impl Story {
+    /// The need that held the plant back for the most hours.
+    pub fn most_limiting(&self) -> Option<Need> {
+        let (i, &hours) = self.limited.iter().enumerate().max_by_key(|(_, hours)| **hours)?;
+        (hours > 0).then_some(words::NEEDS[i])
+    }
+
+    fn hour(&mut self, p: &Plant) {
+        if !p.is_alive() { return }
+        if let Some(need) = words::limiting(met(p)) { self.limited[need as usize] += 1 }
+        self.health_loss = (self.last_health - p.health).max(0.0);
+        self.last_health = p.health;
+    }
+}
+
+/// How well each need is met, in the order of `words::NEEDS`.
+pub fn met(p: &Plant) -> [f32; 4] {
+    [p.light_ok, p.water_ok, p.nitrogen_ok, p.phosphorus_ok]
+}
+
+/// Real seconds between measurements of whole plants, which read every node.
+const MEASURE_EVERY: f32 = 0.3;
+
+#[derive(Default)]
+pub struct Measured {
+    revision: u64,
+    inspected: Option<u32>,
+    picked: Option<usize>,
+    wait: f32,
+}
+
+pub fn gather(
+    time: Res<Time<Real>>,
+    game: Option<Res<Game>>,
+    clock: Res<Clock>,
+    view: Res<View>,
+    picking: Res<Picking>,
+    settings: Res<Settings>,
+    pages: Res<Pages>,
+    choice: Res<Choice>,
+    mut facts: ResMut<Facts>,
+    mut story: ResMut<Story>,
+    mut last: Local<Measured>,
+) {
+    facts.muted = settings.muted;
+    facts.chosen = choice.species;
+    let Some(game) = game else {
+        facts.outcome = None;
+        return;
+    };
+    let world = &game.world;
+    let Some(me) = world.player().copied() else { return };
+    if game.is_added() {
+        *facts = Facts::default();
+        *story = Story { last_health: me.health, ..default() };
+        *last = Measured { revision: u64::MAX, ..default() };
+    }
+    let env = &world.env;
+    facts.outcome = Some(game.outcome);
+    facts.seed = game.seed;
+    facts.tick = env.tick;
+    facts.day = env.tick.saturating_sub(me.born) / DAY + 1;
+    facts.hour = env.tick % DAY;
+    (facts.daylight, facts.rain, facts.wind) = (env.daylight, env.rain, env.wind);
+    facts.saplings = env.established;
+    // A page pauses the game by itself, and the pause button shouldn't light up for that.
+    facts.paused = clock.paused && !pages.is_open();
+    facts.speed = clock.speed;
+    (facts.underground, facts.overlay) = (view.underground, view.overlay);
+    facts.kind_name = &world::species()[me.species as usize].name;
+    facts.confirm_cut = picking.confirm;
+
+    let ticked = game.revision != last.revision;
+    if ticked { story.hour(&me) }
+    facts.me = me;
+    facts.limiting = words::limiting(met(&me));
+
+    last.wait -= time.delta_secs();
+    let other_changed = view.inspected != last.inspected;
+    if ticked && last.wait <= 0.0 || other_changed || last.revision == u64::MAX {
+        last.wait = MEASURE_EVERY;
+        last.inspected = view.inspected;
+        if me.is_alive() {
+            story.shape = Shape::of(world, env.player);
+            story.adults = shape::adults(world, me.species);
+        }
+        facts.shape = story.shape;
+        facts.teacher_alive = shape::teachers(world, me.species).next().is_some();
+        facts.other = view.inspected.and_then(|id| inspect(world, id));
+    }
+    if ticked || view.picked != last.picked || game.is_changed() {
+        last.picked = view.picked;
+        facts.picked = view.picked.and_then(|node| picked(world, node));
+    }
+    last.revision = game.revision;
+
+    facts.danger = (game.outcome == Outcome::Playing && me.is_alive()).then(|| {
+        words::danger(&Vitals {
+            health: me.health,
+            loss: story.health_loss,
+            sugar: me.sugar,
+            met: met(&me),
+            height: me.height,
+            wind: env.wind,
+            root_share: facts.shape.root_share,
+        })
+    }).flatten();
+}
+
+fn inspect(world: &World, id: u32) -> Option<Other> {
+    let plant = *world.plants.get(id as usize)?;
+    if id == world.env.player || matches!(plant.stage, stage::EMPTY | stage::SEED) { return None }
+    let me = world.player()?;
+    Some(Other {
+        id,
+        plant,
+        yours: plant.founder == world.env.player,
+        same_kind: plant.species == me.species,
+        shape: Shape::of(world, id),
+    })
+}
+
+fn picked(world: &World, node: usize) -> Option<Picked> {
+    let n = world.live_nodes().get(node)?;
+    Some(Picked {
+        node,
+        is_root: n.kind == world::part::ROOT,
+        growing: n.tip == 1,
+        is_base: n.parent == NONE,
+        leaf_beyond: n.load,
+        cut: shape::cut(world, node),
+    })
+}
+
+/// Whether an event is about the player's plant itself.
+pub fn is_mine(world: &World, e: &world::Event) -> bool {
+    e.plant == world.env.player
+}
+
+/// Whether an event says that a child of the player's plant became a sapling.
+pub fn child_established(world: &World, e: &world::Event) -> bool {
+    e.kind == event::SAPLING && !is_mine(world, e) && world.plants[e.plant as usize].founder == world.env.player
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_story_remembers_what_limited_most() {
+        let mut story = Story::default();
+        assert_eq!(story.most_limiting(), None);
+        let mut p = Plant { stage: stage::SEEDLING, health: 1.0, light_ok: 1.0, water_ok: 0.2, nitrogen_ok: 1.0, phosphorus_ok: 1.0, ..default() };
+        for _ in 0..5 { story.hour(&p) }
+        p.water_ok = 1.0;
+        p.light_ok = 0.3;
+        for _ in 0..3 { story.hour(&p) }
+        assert_eq!(story.most_limiting(), Some(Need::Water));
+    }
+}

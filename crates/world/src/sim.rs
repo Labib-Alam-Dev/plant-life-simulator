@@ -10,7 +10,7 @@ use crate::World;
 use crate::types::*;
 
 /// Must match `abi_version` in `sim/exports.blood`.
-const ABI_VERSION: u32 = 3;
+const ABI_VERSION: u32 = 5;
 
 type BuildFn = unsafe extern "C" fn(
     *mut Env, *mut f32, usize, *mut f32, usize, *mut f32, usize, *mut u8, usize, *mut u8, usize,

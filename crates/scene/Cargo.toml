@@ -6,5 +6,6 @@ description = "Draws the world in 3D: land, plants, sky, weather and the undergr
 
 [dependencies]
 bevy = "0.20"
+bytemuck = { version = "1", features = ["derive"] }
 session = { path = "../session" }
 world = { path = "../world" }

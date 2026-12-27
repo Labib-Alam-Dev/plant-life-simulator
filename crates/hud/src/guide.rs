@@ -1,0 +1,128 @@
+//! A few short steps for somebody's first game, shown one at a time.
+
+use bevy::prelude::*;
+use session::{Game, Screen, View};
+
+use crate::{actions::{Acting, Action}, facts::Facts, pages::Pages, settings::Settings, style::*};
+
+struct Step {
+    title: &'static str,
+    words: &'static str,
+    /// The player did what the step asks for, so it moves on by itself.
+    done: fn(&Facts, &View, &Start) -> bool,
+}
+
+/// How things were when a step appeared.
+#[derive(Clone, Default)]
+struct Start {
+    genes: [f32; 8],
+}
+
+const STEPS: [Step; 6] = [
+    Step {
+        title: "You are a seed",
+        words: "You sprout tomorrow morning. Until then, hold the right mouse button and drag to look around, and scroll to move closer.",
+        done: |_, _, _| false,
+    },
+    Step {
+        title: "Meet an old tree of your kind",
+        words: "Press \"Find a mature tree of my kind\" on the right. It has already worked out how to live in this soil.",
+        done: |f, _, _| f.other.as_ref().is_some_and(|o| o.same_kind && !o.yours),
+    },
+    Step {
+        title: "Look at its roots",
+        words: "Press Tab to look underground. Do its roots dive deep, or spread out near the surface?",
+        done: |_, view, _| view.underground,
+    },
+    Step {
+        title: "Grow the same way",
+        words: "Go back to your plant with F. Then move the sliders on the left to match what you saw. Root depth is a good first one.",
+        done: |f, _, start| f.me.genes.to_array() != start.genes,
+    },
+    Step {
+        title: "Keep it fed",
+        words: "The bars on the left show how well each need is met. The lowest one slows everything, so look there first.",
+        done: |_, _, _| false,
+    },
+    Step {
+        title: "Raise a family",
+        words: "An adult plant fruits and drops seeds. When ten of your seedlings are saplings, you win. Keys 1 to 5 make time pass faster.",
+        done: |_, _, _| false,
+    },
+];
+
+#[derive(Resource, Default)]
+struct Guide {
+    /// `None` when it is over.
+    step: Option<usize>,
+    start: Start,
+}
+
+#[derive(Component)]
+struct Spot;
+
+pub struct GuidePlugin;
+
+impl Plugin for GuidePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Guide>()
+            .add_systems(Update, (begin, advance, show).chain().after(Acting).after(crate::facts::gather)
+                .run_if(in_state(Screen::Playing).and_then(resource_exists::<Game>)));
+    }
+}
+
+/// Where the guide appears in the layout.
+pub fn spot(parent: &mut ChildSpawnerCommands) {
+    parent.spawn((Spot, Node::default(), Pickable::IGNORE));
+}
+
+fn begin(game: Res<Game>, settings: Res<Settings>, facts: Res<Facts>, mut guide: ResMut<Guide>) {
+    // A loaded game is not somebody's first minute.
+    if game.is_added() { *guide = Guide { step: (!settings.guide_seen && facts.day <= 1).then_some(0), start: start(&facts) } }
+}
+
+fn start(facts: &Facts) -> Start {
+    Start { genes: facts.me.genes.to_array() }
+}
+
+fn advance(
+    mut actions: MessageReader<Action>,
+    facts: Res<Facts>,
+    view: Res<View>,
+    pages: Res<Pages>,
+    mut guide: ResMut<Guide>,
+    mut settings: ResMut<Settings>,
+) {
+    let asked = actions.read().fold(None, |last, a| match a {
+        Action::GuideNext | Action::GuideSkip => Some(*a),
+        _ => last,
+    });
+    let Some(step) = guide.step else { return };
+    if pages.is_open() { return }
+    if asked != Some(Action::GuideNext) && asked != Some(Action::GuideSkip) && !(STEPS[step].done)(&facts, &view, &guide.start) { return }
+    guide.start = start(&facts);
+    guide.step = (asked != Some(Action::GuideSkip) && step + 1 < STEPS.len()).then_some(step + 1);
+    if guide.step.is_none() { settings.guide_seen = true }
+}
+
+fn show(guide: Res<Guide>, spots: Query<Entity, With<Spot>>, added: Query<(), Added<Spot>>, mut commands: Commands) {
+    if !guide.is_changed() && added.is_empty() { return }
+    for spot in &spots {
+        commands.entity(spot).despawn_related::<Children>();
+        let Some(step) = guide.step else { continue };
+        commands.entity(spot).with_children(|spot| {
+            spot.spawn(edged(inset(Node { width: px(470), ..column(5.0) }), PANEL, LEAF.with_alpha(0.6))).with_children(|card| {
+                card.spawn(bold(STEPS[step].title, HEAD, LEAF));
+                card.spawn(text(STEPS[step].words, BODY, TEXT));
+                card.spawn((Node { justify_content: JustifyContent::SpaceBetween, ..row(8.0) }, Pickable::IGNORE)).with_children(|line| {
+                    line.spawn(text(format!("Step {} of {}", step + 1, STEPS.len()), SMALL, MUTED));
+                    line.spawn((row(6.0), Pickable::IGNORE)).with_children(|buttons| {
+                        let last = step + 1 == STEPS.len();
+                        if !last { text_button(buttons, "Skip the guide", Action::GuideSkip, false); }
+                        text_button(buttons, if last { "Let's grow" } else { "Next" }, Action::GuideNext, true);
+                    });
+                });
+            });
+        });
+    }
+}

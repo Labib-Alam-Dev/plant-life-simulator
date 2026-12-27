@@ -5,7 +5,7 @@ namespace plantsim.soil
 
 /// Most water that stays put against gravity. Sand holds little, peat a lot.
 fn holds(kind: u8) -> f32 {
-    if kind == plantsim.SOIL_SAND { 0.24 } else if kind == plantsim.SOIL_PEAT { 0.75 } else { 0.42 }
+    if kind == plantsim.SOIL_SAND { 0.18 } else if kind == plantsim.SOIL_PEAT { 0.75 } else { 0.42 }
 }
 
 /// Rain, drainage, evaporation and slow renewal, for `hours` hours at once. `height`, `table` and `rock`
@@ -28,7 +28,10 @@ pub fn update(env: plantsim.Env, height: [f32], table: [f32], kind: [u8],
                     water[i] += (1.0 - water[i]) * 0.5
                 } else {
                     let under = i - layer
-                    if kind[under] != plantsim.SOIL_ROCK {
+                    if kind[under] == plantsim.SOIL_ROCK {
+                        // Cracks in the ledge under the sand let the rain run away.
+                        if k == plantsim.SOIL_SAND { water[i] -= std.num.max(water[i] - 0.15, 0.0) * 0.15 }
+                    } else {
                         let hold = holds(k)
                         let fast: f32 = if k == plantsim.SOIL_SAND { 0.35 } else { 0.14 }
                         let extra = water[i] - hold
@@ -56,16 +59,22 @@ pub fn update(env: plantsim.Env, height: [f32], table: [f32], kind: [u8],
         // The top is wetted by rain, dried by sun and grass, and fed by rotting litter.
         let s = c + layer * surface
         if kind[s] != plantsim.SOIL_ROCK && kind[s] != plantsim.SOIL_AIR {
-            water[s] = std.num.min(water[s] + env.rain * 0.075 * hours, 1.0)
+            // Thick grass on the loam catches much of the rain and dries the topsoil between showers. Bare sand sheds
+            // rain and bakes.
+            let grassy = kind[s] == plantsim.SOIL_LOAM
+            let sandy = kind[s] == plantsim.SOIL_SAND
+            let soaks: f32 = if grassy { 0.05 } else if sandy { 0.06 } else { 0.075 }
+            let thirsty: f32 = if grassy { 2.6 } else if sandy { 1.85 } else { 1.0 }
+            water[s] = std.num.min(water[s] + env.rain * soaks * hours, 1.0)
             for d in 0u64..3u64 {
                 if surface > d {
                     let i = s - layer * d
                     if kind[i] != plantsim.SOIL_ROCK {
                         let share: f32 = if d == 0 { 0.016 } else if d == 1 { 0.007 } else { 0.003 }
-                        water[i] = water[i] * (1.0 - share * (0.2 + env.daylight) * hours * env.harshness)
+                        water[i] = water[i] * (1.0 - std.num.min(share * thirsty * (0.2 + env.daylight) * hours * env.harshness, 0.5))
                         let litter: f32 = if d == 0 { 1.0 } else if d == 1 { 0.5 } else { 0.2 }
-                        nitrogen[i] += 0.0011 * litter * hours * plantsim.clamp(1.0 - nitrogen[i], 0.0, 1.0)
-                        phosphorus[i] += 0.0008 * litter * hours * plantsim.clamp(1.0 - phosphorus[i], 0.0, 1.0)
+                        nitrogen[i] += 0.0006 * litter * hours * plantsim.clamp(1.0 - nitrogen[i], 0.0, 1.0)
+                        phosphorus[i] += 0.0004 * litter * hours * plantsim.clamp(1.0 - phosphorus[i], 0.0, 1.0)
                     }
                 }
             }

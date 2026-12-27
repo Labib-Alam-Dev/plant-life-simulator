@@ -154,6 +154,11 @@ pub struct Plant {
     pub fruit_store: f32,
     pub transpire: f32,
     pub uptake: f32,
+    pub n_shoot: u32,
+    pub n_root: u32,
+    /// Sugar made and spent an hour, averaged over about two days.
+    pub mean_income: f32,
+    pub mean_upkeep: f32,
 }
 
 /// One piece of stem or root, from its parent's end to `x, y, z`. A parent always comes before its children.

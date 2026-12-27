@@ -9,7 +9,7 @@ use lz4_flex::frame::{FrameDecoder, FrameEncoder};
 use crate::{Env, World};
 
 /// Changes with the layout of anything saved, so that an old file is refused instead of misread.
-const HEADER: &[u8; 8] = b"PLANTS03";
+const HEADER: &[u8; 8] = b"PLANTS05";
 
 fn put<T: Pod>(out: &mut impl Write, values: &[T]) -> io::Result<()> {
     out.write_all(&(values.len() as u64).to_le_bytes())?;

@@ -1,0 +1,252 @@
+//! The materials behind every surface. Their shaders are in `shaders/`.
+
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialPipeline, MaterialPipelineKey};
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, Buffer, RenderPipelineDescriptor, SpecializedMeshPipelineError};
+use bevy::shader::{ShaderRef, load_shader_library};
+
+use crate::ambience::SharedBuffer;
+use crate::paint::{self, OAK, PINE};
+
+pub type PlantMaterial = ExtendedMaterial<StandardMaterial, Plantlike>;
+pub type GroundMaterial = ExtendedMaterial<StandardMaterial, Ground>;
+
+const PLANT: &str = "embedded://scene/shaders/plant.wesl";
+const GROUND: &str = "embedded://scene/shaders/ground.wesl";
+const SOIL: &str = "embedded://scene/shaders/soil.wesl";
+const SKY: &str = "embedded://scene/shaders/sky.wesl";
+const GLOW: &str = "embedded://scene/shaders/glow.wesl";
+const RAIN: &str = "embedded://scene/shaders/rain.wesl";
+
+/// Sways in the wind and is lit softly from the sky.
+#[derive(Asset, AsBindGroup, TypePath, Clone)]
+pub struct Plantlike {
+    #[storage(100, read_only, buffer)]
+    pub shared: Buffer,
+    #[texture(101)]
+    #[sampler(102)]
+    pub detail: Handle<Image>,
+    /// How deep the bark is, 1 for leaves, 1 for undergrowth, and how much of its own light it gives off.
+    /// For roots the third is minus the least radius they are drawn with, as a share of their distance.
+    #[uniform(103)]
+    pub traits: Vec4,
+}
+
+impl MaterialExtension for Plantlike {
+    fn vertex_shader() -> ShaderRef { PLANT.into() }
+    fn prepass_vertex_shader() -> ShaderRef { PLANT.into() }
+    fn fragment_shader() -> ShaderRef { PLANT.into() }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Clone)]
+pub struct Ground {
+    #[storage(100, read_only, buffer)]
+    pub shared: Buffer,
+    #[texture(101, dimension = "2d_array")]
+    pub colours: Handle<Image>,
+    #[texture(102, dimension = "2d_array")]
+    #[sampler(103)]
+    pub details: Handle<Image>,
+}
+
+impl MaterialExtension for Ground {
+    fn fragment_shader() -> ShaderRef { GROUND.into() }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Clone)]
+pub struct SoilMaterial {
+    #[storage(100, read_only, buffer)]
+    pub shared: Buffer,
+    #[texture(101, dimension = "3d")]
+    #[sampler(102)]
+    pub grid: Handle<Image>,
+    #[texture(103, sample_type = "float", filterable = false)]
+    pub columns: Handle<Image>,
+    #[texture(104)]
+    pub habitats: Handle<Image>,
+    #[texture(105, dimension = "2d_array")]
+    #[sampler(106)]
+    pub colours: Handle<Image>,
+    /// Size of the grid in metres, and which overlay to show.
+    #[uniform(107)]
+    pub extent: Vec4,
+}
+
+impl Material for SoilMaterial {
+    fn fragment_shader() -> ShaderRef { SOIL.into() }
+    fn enable_prepass() -> bool { false }
+    fn enable_shadows() -> bool { false }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Clone)]
+pub struct SkyMaterial {
+    #[storage(100, read_only, buffer)]
+    pub shared: Buffer,
+}
+
+impl Material for SkyMaterial {
+    fn vertex_shader() -> ShaderRef { SKY.into() }
+    fn fragment_shader() -> ShaderRef { SKY.into() }
+    fn enable_prepass() -> bool { false }
+    fn enable_shadows() -> bool { false }
+
+    fn specialize(
+        _: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        // The camera is inside the dome.
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Clone)]
+pub struct GlowMaterial {
+    #[storage(100, read_only, buffer)]
+    pub shared: Buffer,
+    #[uniform(101)]
+    pub colour: Vec4,
+    /// 1 to light the outline of a solid shape, 0 to use the mesh's own fading.
+    #[uniform(102)]
+    pub outline: Vec4,
+}
+
+impl Material for GlowMaterial {
+    fn vertex_shader() -> ShaderRef { GLOW.into() }
+    fn fragment_shader() -> ShaderRef { GLOW.into() }
+    fn alpha_mode(&self) -> AlphaMode { AlphaMode::Add }
+    fn enable_prepass() -> bool { false }
+    fn enable_shadows() -> bool { false }
+
+    fn specialize(
+        _: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+#[derive(Asset, AsBindGroup, TypePath, Clone)]
+pub struct RainMaterial {
+    #[storage(100, read_only, buffer)]
+    pub shared: Buffer,
+}
+
+impl Material for RainMaterial {
+    fn vertex_shader() -> ShaderRef { RAIN.into() }
+    fn fragment_shader() -> ShaderRef { RAIN.into() }
+    fn alpha_mode(&self) -> AlphaMode { AlphaMode::Blend }
+    fn enable_prepass() -> bool { false }
+    fn enable_shadows() -> bool { false }
+
+    fn specialize(
+        _: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+/// Every plant material, made once at startup.
+#[derive(Resource)]
+pub struct Palette {
+    /// One for each species.
+    pub bark: Vec<Handle<PlantMaterial>>,
+    pub leaves: Vec<Handle<PlantMaterial>>,
+    pub deadwood: Handle<PlantMaterial>,
+    pub roots: Handle<PlantMaterial>,
+    /// Roots of the player's plant, and of the plant being inspected.
+    pub own_roots: Handle<PlantMaterial>,
+    pub inspected_roots: Handle<PlantMaterial>,
+    pub cover: Handle<PlantMaterial>,
+    pub ground: Handle<GroundMaterial>,
+    pub ground_colours: Handle<Image>,
+}
+
+pub struct SurfacePlugin;
+
+impl Plugin for SurfacePlugin {
+    fn build(&self, app: &mut App) {
+        load_shader_library!(app, "shaders/ambience.wesl");
+        load_shader_library!(app, "shaders/plant.wesl");
+        load_shader_library!(app, "shaders/ground.wesl");
+        load_shader_library!(app, "shaders/soil.wesl");
+        load_shader_library!(app, "shaders/sky.wesl");
+        load_shader_library!(app, "shaders/glow.wesl");
+        load_shader_library!(app, "shaders/rain.wesl");
+        app.add_plugins((
+            MaterialPlugin::<PlantMaterial>::default(),
+            MaterialPlugin::<GroundMaterial>::default(),
+            MaterialPlugin::<SoilMaterial>::default(),
+            MaterialPlugin::<SkyMaterial>::default(),
+            MaterialPlugin::<GlowMaterial>::default(),
+            MaterialPlugin::<RainMaterial>::default(),
+        ))
+        .add_systems(PreStartup, make_palette.after(crate::ambience::make_buffer));
+    }
+}
+
+fn make_palette(
+    shared: Res<SharedBuffer>,
+    mut images: ResMut<Assets<Image>>,
+    mut plants: ResMut<Assets<PlantMaterial>>,
+    mut grounds: ResMut<Assets<GroundMaterial>>,
+    mut commands: Commands,
+) {
+    let pictures = paint::paint();
+    let shared = shared.0.clone();
+    let mut wood = |colour: Option<Handle<Image>>, tint: Color, detail: Handle<Image>, traits: Vec4| {
+        plants.add(PlantMaterial {
+            base: StandardMaterial {
+                base_color: tint,
+                base_color_texture: colour,
+                perceptual_roughness: 0.9,
+                reflectance: 0.25,
+                ..default()
+            },
+            extension: Plantlike { shared: shared.clone(), detail, traits },
+        })
+    };
+    let mut bark = Vec::new();
+    let mut skins = Vec::new();
+    for relief in pictures.bark {
+        let (colour, detail) = (images.add(relief.colour), images.add(relief.detail));
+        bark.push(wood(Some(colour.clone()), Color::WHITE, detail.clone(), vec4(1.0, 0.0, 0.0, 0.0)));
+        skins.push((colour, detail));
+    }
+    let (oak, pine) = (skins[OAK].clone(), skins[PINE].clone());
+    let deadwood = wood(Some(oak.0.clone()), Color::linear_rgb(1.35, 1.35, 1.35), oak.1, vec4(1.3, 0.0, 0.0, 0.0));
+    let roots = wood(Some(pine.0.clone()), Color::linear_rgb(0.95, 0.90, 0.82), pine.1.clone(), vec4(0.6, 0.0, -0.0006, 0.05));
+    let own_roots = wood(Some(pine.0.clone()), Color::linear_rgb(2.6, 1.45, 0.42), pine.1.clone(), vec4(0.6, 0.0, -0.0023, 0.48));
+    let inspected_roots = wood(Some(pine.0), Color::linear_rgb(0.42, 1.65, 1.95), pine.1, vec4(0.6, 0.0, -0.0017, 0.45));
+
+    let leafy = |sheet: Handle<Image>, transmission: f32, traits: Vec4| PlantMaterial {
+        base: StandardMaterial {
+            base_color_texture: Some(sheet.clone()),
+            alpha_mode: AlphaMode::AlphaToCoverage,
+            cull_mode: None,
+            double_sided: true,
+            perceptual_roughness: 0.62,
+            reflectance: 0.28,
+            diffuse_transmission: transmission,
+            ..default()
+        },
+        extension: Plantlike { shared: shared.clone(), detail: sheet, traits },
+    };
+    let leaves = pictures.leaves.into_iter().enumerate().map(|(species, sheet)| {
+        // Needles let less light through than broad leaves.
+        plants.add(leafy(images.add(sheet), if species == PINE { 0.14 } else { 0.34 }, vec4(0.0, 1.0, 0.0, 0.0)))
+    }).collect();
+    let cover = plants.add(leafy(images.add(pictures.cover), 0.35, vec4(0.0, 1.0, 1.0, 0.0)));
+
+    let ground_colours = images.add(pictures.ground.colour);
+    let ground = grounds.add(GroundMaterial {
+        base: StandardMaterial::default(),
+        extension: Ground {
+            shared: shared.clone(),
+            colours: ground_colours.clone(),
+            details: images.add(pictures.ground.detail),
+        },
+    });
+    commands.insert_resource(Palette { bark, leaves, deadwood, roots, own_roots, inspected_roots, cover, ground, ground_colours });
+}

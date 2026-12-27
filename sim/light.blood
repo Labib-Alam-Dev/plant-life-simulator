@@ -1,19 +1,25 @@
 /// How much sun reaches each point of the air, given all the leaves in the way.
 namespace plantsim.light
 
-/// Adds up leaf area in each cell, as square metres of leaf over each square metre of ground.
-pub fn count_leaves(env: plantsim.Env, nodes: [plantsim.Node], mut shade: [f32]) {
+/// Adds up leaf area in each cell, as square metres of leaf over each square metre of ground. Returns the
+/// highest layer that holds a leaf.
+pub fn count_leaves(env: plantsim.Env, nodes: [plantsim.Node], mut shade: [f32]) -> u64 {
     for s in mut shade { s = 0.0 }
     let per = 1.0 / (env.cell * env.cell)
+    let top: u64 = 0
     for i in 0..env.node_count.to_u64() {
         if nodes[i].leaf > 0.0 {
-            shade[plantsim.cell_at(env, nodes[i].x, nodes[i].y, nodes[i].z)] += nodes[i].leaf * per
+            let c = plantsim.cell_at(env, nodes[i].x, nodes[i].y, nodes[i].z)
+            shade[c] += nodes[i].leaf * per
+            top = std.num.max(top, c)
         }
     }
+    top / (env.nx.to_u64() * env.nz.to_u64())
 }
 
-/// Carries light down from the top layer. Two thirds follow the sun's slant and the rest falls straight.
-pub fn cast(env: plantsim.Env, shade: [f32], mut light: [f32]) {
+/// Carries light down from the layer above the highest leaf to layer `floor`. Two thirds follow the sun's slant
+/// and the rest falls straight.
+pub fn cast(env: plantsim.Env, shade: [f32], mut light: [f32], top: u64, floor: u64) {
     let nx = env.nx.to_u64()
     let nz = env.nz.to_u64()
     let layer = nx * nz
@@ -22,9 +28,12 @@ pub fn cast(env: plantsim.Env, shade: [f32], mut light: [f32]) {
     // Whole cells moved sideways for each layer down, varied by layer so the average slant is right.
     let lean_x = plantsim.clamp(env.sun_x / steep, -1.6, 1.6)
     let lean_z = plantsim.clamp(env.sun_z / steep, -1.6, 1.6)
-    for x in 0..layer { light[x + layer * (ny - 1)] = 1.0 }
+    let first = std.num.min(top + 1, ny - 1)
+    for i in layer * first..light.len() { light[i] = 1.0 }
     for down in 1..ny {
         let y = ny - 1 - down
+        if y >= first { continue }
+        if y < floor { return }
         let k = down.to_f32()
         let sx = (std.f32.floor(lean_x * k) - std.f32.floor(lean_x * (k - 1.0))).to_i64()
         let sz = (std.f32.floor(lean_z * k) - std.f32.floor(lean_z * (k - 1.0))).to_i64()
@@ -49,7 +58,7 @@ pub fn cast(env: plantsim.Env, shade: [f32], mut light: [f32]) {
 @inline
 fn through(light: f32, leaves: f32) -> f32 {
     if leaves == 0.0 { return light }
-    let a = leaves * 0.42
+    let a = leaves * 0.55
     light / (1.0 + a + a * a * 0.5)
 }
 
@@ -61,7 +70,7 @@ test "leaves cast shade below them" {
     let light = Vec.filled<f32>(6144, 0.0)
     let under = 8 + 16 * (8 + 16 * 5)
     shade[8 + 16 * (8 + 16 * 10)] = 4.0
-    cast(env, shade, mut light)
+    cast(env, shade, mut light, 23, 0)
     assert light[under] < 0.4
     assert light[2 + 16 * (2 + 16 * 5)] == 1.0
 }

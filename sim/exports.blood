@@ -4,7 +4,7 @@ namespace plantsim.exports
 
 /// Goes up whenever a function or shared struct changes, so Rust can refuse an old library.
 @export("plantsim_abi_version")
-pub fn abi_version() -> u32 { 3 }
+pub fn abi_version() -> u32 { 5 }
 
 fn fits(env: plantsim.Env, columns: u64, cells: u64) -> bool {
     let c = env.nx.to_u64() * env.nz.to_u64()
@@ -35,10 +35,14 @@ pub fn tick(mut env: plantsim.Env, species: [plantsim.Species], mut plants: [pla
     plantsim.weather.update(mut env)
     if env.tick % 3 == 0 { plantsim.soil.update(env, height, table, kind, mut water, mut nitrogen, mut phosphorus, 3.0) }
     if env.daylight > 0.0 && (env.tick % 2 == 0 || env.tick < 3) {
-        plantsim.light.count_leaves(env, nodes, mut shade)
-        plantsim.light.cast(env, shade, mut light)
+        let top = plantsim.light.count_leaves(env, nodes, mut shade)
+        // Nothing underground needs light, except just below the lowest surface.
+        let low = env.ny.to_f32() * env.cell
+        for h in height { low = std.num.min(low, h) }
+        let floor = std.num.max(low / env.cell - 1.0, 0.0).to_u64()
+        plantsim.light.cast(env, shade, mut light, top, floor)
     }
-    plantsim.grow.exchange(env, species, mut plants, mut nodes, light, mut water, mut nitrogen, mut phosphorus)
+    plantsim.grow.exchange(env, species, mut plants, mut nodes, table, light, mut water, mut nitrogen, mut phosphorus)
     plantsim.grow.balance(mut env, species, mut plants, mut events)
     plantsim.grow.grow(mut env, species, mut plants, mut nodes, height, kind, light, water, nitrogen, phosphorus, mut events)
     if env.tick % 6 == 0 { plantsim.grow.shape(mut env, species, mut plants, mut nodes, mut events) }
@@ -66,7 +70,7 @@ pub fn ground(env: plantsim.Env, height: [f32], x: f32, z: f32) -> f32 {
 @export("plantsim_light")
 pub fn light(env: plantsim.Env, nodes: [plantsim.Node], mut shade: [f32], mut light: [f32]) -> bool {
     if shade.len() != light.len() || !fits(env, env.nx.to_u64() * env.nz.to_u64(), light.len()) || env.node_count.to_u64() > nodes.len() { return false }
-    plantsim.light.count_leaves(env, nodes, mut shade)
-    plantsim.light.cast(env, shade, mut light)
+    let top = plantsim.light.count_leaves(env, nodes, mut shade)
+    plantsim.light.cast(env, shade, mut light, top, 0)
     true
 }

@@ -3,6 +3,7 @@
 mod save;
 mod sim;
 mod species;
+pub mod trial;
 mod types;
 
 pub use sim::check as check_simulation;
@@ -12,11 +13,14 @@ pub use types::*;
 /// Ticks in a day. A tick is an hour of world time.
 pub const DAY: u32 = 24;
 /// Days the forest grows before the player's seed is planted.
-pub const FOREST_AGE: u32 = 70;
+pub const FOREST_AGE: u32 = 50;
 /// Saplings the player needs to win.
 pub const GOAL: u32 = 10;
 /// Most plants alive at once.
-pub const PLANT_SLOTS: usize = 220;
+pub const PLANT_SLOTS: usize = 320;
+
+/// Metres around the player's seed that are free of young plants.
+const CLEARING: f32 = 3.0;
 
 /// How big a world is, in cells of half a metre. `y` is height, and the ground is about a third of the way up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +115,12 @@ impl World {
 
     /// Sows founders of every species across the land that suits them.
     pub fn plant_forest(&mut self) {
+        let genes: Vec<Genes> = species().iter().map(|s| s.genes).collect();
+        self.plant_forest_with(&genes);
+    }
+
+    /// Sows founders that grow by these genes, one set a species, instead of the evolved ones.
+    pub fn plant_forest_with(&mut self, patterns: &[Genes]) {
         let step = 5.0;
         let (wide, long) = (self.width(), self.length());
         let mut row = 0;
@@ -124,7 +134,7 @@ impl World {
                 if self.chance(x as u32 + 91, z as u32 + 57) < 0.72
                     && let Some(kind) = self.native_at(px, pz)
                 {
-                    let mut genes = species()[kind as usize].genes.to_array();
+                    let mut genes = patterns[kind as usize].to_array();
                     for (i, gene) in genes.iter_mut().enumerate() {
                         let shift = self.chance(x as u32 * 7 + i as u32, z as u32 * 11 + 19) - 0.5;
                         *gene = (*gene + shift * 0.08).clamp(0.0, 1.0);
@@ -141,22 +151,48 @@ impl World {
     /// Puts the player's seed in its habitat, in a gap with light, within sight of a mature tree of its kind.
     pub fn plant_player(&mut self, kind: u32, genes: Genes) {
         let (x, z) = self.player_spot(kind);
+        // The seed lands in a clearing, so young plants close by make way.
+        for i in 0..self.plants.len() {
+            let p = &self.plants[i];
+            let far = ((p.x - x).powi(2) + (p.z - z).powi(2)).sqrt();
+            if far < CLEARING && matches!(p.stage, stage::SEED | stage::SEEDLING | stage::SAPLING) { self.clear(i) }
+        }
+        self.soak(x, z);
         let slot = self.sow(kind, x, z, &genes);
         let slot = if slot == NONE {
             // Every slot is taken, so the smallest wild plant gives way.
             let smallest = (0..self.plants.len())
                 .min_by(|&a, &b| self.plants[a].leaf_area.total_cmp(&self.plants[b].leaf_area))
                 .expect("a world has plant slots");
-            for node in &mut self.nodes[..self.env.node_count as usize] {
-                if node.plant == smallest as u32 { node.kind = part::REMOVED }
-            }
-            self.plants[smallest] = Plant::default();
+            self.clear(smallest);
             self.sow(kind, x, z, &genes)
         } else {
             slot
         };
         self.env.player = slot;
         self.env.established = 0;
+    }
+
+    /// The seed lands on damp litter, so its first days don't hang on the luck of the rain.
+    fn soak(&mut self, x: f32, z: f32) {
+        for dx in -4..=4 {
+            for dz in -4..=4 {
+                let (px, pz) = (x + dx as f32 * self.env.cell, z + dz as f32 * self.env.cell);
+                let inside = px > 0.0 && pz > 0.0 && px < self.width() && pz < self.length();
+                if !inside || dx * dx + dz * dz > 16 { continue }
+                for down in 0..3 {
+                    let cell = self.cell(px, self.ground(px, pz) - 0.25 - down as f32 * self.env.cell, pz);
+                    if !matches!(self.kind[cell], soil::AIR | soil::ROCK) { self.water[cell] = self.water[cell].max(0.5) }
+                }
+            }
+        }
+    }
+
+    fn clear(&mut self, slot: usize) {
+        for node in &mut self.nodes[..self.env.node_count as usize] {
+            if node.plant == slot as u32 { node.kind = part::REMOVED }
+        }
+        self.plants[slot] = Plant::default();
     }
 
     fn player_spot(&self, kind: u32) -> (f32, f32) {
@@ -167,16 +203,25 @@ impl World {
             let mut x = 2.0;
             while x < self.width() - 2.0 {
                 let native = self.native_at(x, z) == Some(kind);
+                // Its own seeds should land on good ground too.
+                let around = [(-6.0, 0.0), (6.0, 0.0), (0.0, -6.0), (0.0, 6.0)]
+                    .iter()
+                    .filter(|(dx, dz)| {
+                        let (ax, az) = (x + dx, z + dz);
+                        ax > 1.0 && az > 1.0 && ax < self.width() - 1.0 && az < self.length() - 1.0 && self.native_at(ax, az) == Some(kind)
+                    })
+                    .count() as f32;
                 let y = self.ground(x, z);
                 let lit = self.light[self.cell(x, y + 0.6, z)];
+                let damp = self.water[self.cell(x, y - 0.3, z)].min(0.3);
                 let (mut nearest, mut teacher) = (f32::MAX, f32::MAX);
-                for p in self.plants.iter().filter(|p| p.is_alive()) {
+                for p in self.plants.iter().filter(|p| p.is_alive() && p.stage != stage::SEEDLING) {
                     let far = ((p.x - x).powi(2) + (p.z - z).powi(2)).sqrt();
                     nearest = nearest.min(far);
                     if p.stage == stage::ADULT && p.species == kind { teacher = teacher.min(far) }
                 }
                 let edge = x.min(z).min(self.width() - x).min(self.length() - z).min(8.0) / 8.0;
-                let score = if native { 4.0 } else { 0.0 } + lit * 2.0 + nearest.min(4.0) * 0.5
+                let score = if native { 4.0 } else { 0.0 } + around * 0.6 + lit * 2.0 + damp * 5.0 + nearest.min(6.0) * 0.6
                     - (teacher.min(20.0) - 5.0).max(0.0) * 0.08 + edge;
                 if score > best_score {
                     best_score = score;

@@ -62,10 +62,15 @@ pub fn build(env: plantsim.Env, mut height: [f32], mut table: [f32], mut rock: [
                 + hills(env.seed + 31, wx * 0.3, wz * 0.3) * 0.12
             h = plantsim.clamp(h, top * 0.2, top * 0.55)
             height[c] = h
-            let below = plantsim.lerp(plantsim.lerp(5.2, 6.5, sandy), 0.75, wet)
+            // The land slopes gently from one habitat to the next, but what lies under it changes within a few steps.
+            // Each habitat has its full character right up to its edge.
+            let bog = plantsim.smooth(0.35, 0.5, wet)
+            let thin = plantsim.smooth(0.35, 0.5, sandy)
+            let high = plantsim.smooth(0.5, 0.65, sandy)
+            let below = plantsim.lerp(plantsim.lerp(2.8, 6.5, high), 0.58, bog)
             table[c] = h - below - noise(env.seed + 41, wx * 0.2, wz * 0.2) * 0.2
             let ledge = 1.5 + noise(env.seed + 43, wx * 0.15, wz * 0.15) * 0.4
-            rock[c] = h - plantsim.lerp(plantsim.lerp(8.0, ledge, sandy), 5.0, wet)
+            rock[c] = h - plantsim.lerp(plantsim.lerp(8.0, ledge, thin), 5.0, bog)
             zone[c] = if wet > 0.5 { 2 } else if sandy > 0.5 { 1 } else { 0 }
             let rich = 1.0 + 0.6 * hills(env.seed + 53, wx * 0.18, wz * 0.18)
             let rich_p = 1.0 + 0.6 * hills(env.seed + 59, wx * 0.18, wz * 0.18)
@@ -86,9 +91,9 @@ pub fn build(env: plantsim.Env, mut height: [f32], mut table: [f32], mut rock: [
                     // Pockets of rich soil break up the even layers.
                     let pocket = plantsim.clamp(1.0 + 1.6 * noise(env.seed + 61, wx * 0.35 + wy * 0.5, wz * 0.35 - wy * 0.4), 0.2, 2.6)
                     let surface = std.f32.exp(0.0 - depth / 0.9)
-                    let n_level = if zone[c] == 2 { 0.5 + 0.7 * surface } else if zone[c] == 1 { 0.45 * surface + 0.05 }
+                    let n_level = if zone[c] == 2 { 0.45 + 0.7 * surface } else if zone[c] == 1 { 0.32 * surface + 0.03 }
                         else { 0.35 * surface + 0.55 * plantsim.smooth(0.8, 3.0, depth) }
-                    let p_level = if zone[c] == 2 { 0.55 * surface } else if zone[c] == 1 { 0.5 * surface } else { 0.8 * surface + 0.12 }
+                    let p_level = if zone[c] == 2 { 0.6 * surface } else if zone[c] == 1 { 0.38 * surface } else { 0.8 * surface + 0.12 }
                     nitrogen[i] = n_level * rich * pocket
                     phosphorus[i] = p_level * rich_p * pocket
                     water[i] = if wy < table[c] { 1.0 } else { plantsim.lerp(0.5, 0.18, plantsim.clamp((wy - table[c]) / 4.0, 0.0, 1.0)) }

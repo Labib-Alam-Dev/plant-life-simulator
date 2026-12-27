@@ -20,7 +20,10 @@ pub fn update(mut env: plantsim.Env) {
     env.sun_y = up * 0.894 / size
     env.sun_z = 0.447 / size
 
-    let raining = plantsim.chance(env.seed, day, 101) < 0.27 / plantsim.clamp(env.harshness, 0.5, 2.0)
+    // Most three-day spells have one wet day, so dry weeks happen but long droughts are rare.
+    let spell = day / 3
+    let wet_day = (plantsim.chance(env.seed, spell, 107) * 3.0).to_u32()
+    let raining = day % 3 == wet_day && plantsim.chance(env.seed, spell, 101) < 1.06 - 0.16 * env.harshness
     let start = plantsim.chance(env.seed, day, 102) * 14.0
     env.rain = if raining && hour >= start && hour < start + 9.0 { 0.5 + 0.5 * plantsim.chance(env.seed, day, 103) } else { 0.0 }
 

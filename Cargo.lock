@@ -3060,6 +3060,7 @@ name = "hud"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "scene",
  "session",
  "world",
 ]
@@ -4832,6 +4833,7 @@ name = "scene"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "bytemuck",
  "session",
  "world",
 ]
