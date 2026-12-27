@@ -19,7 +19,9 @@ if (-not $tools) {
 }
 
 $installer = Join-Path ([IO.Path]::GetTempPath()) "blood-install-$version.ps1"
-Invoke-WebRequest -UseBasicParsing -OutFile $installer "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.ps1"
+# curl.exe ships with Windows 10 and 11, and retries when GitHub is briefly overloaded.
+curl.exe -fsSL --retry 5 -o $installer "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.ps1"
+if ($LASTEXITCODE -ne 0) { throw "Could not download the Blood installer." }
 & $installer -Version $version
 Remove-Item $installer
 

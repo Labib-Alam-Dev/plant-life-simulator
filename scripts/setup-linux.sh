@@ -7,7 +7,7 @@ sudo=$([ "$(id -u)" = 0 ] || echo sudo)
 $sudo apt-get update -q
 $sudo apt-get install -y -q clang lld pkg-config libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
 installer=$(mktemp)
-curl -fsSL -o "$installer" "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
+curl -fsSL --retry 5 -o "$installer" "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
 sh "$installer" --version "$version"
 rm "$installer"
 command -v cargo >/dev/null || echo "Rust is missing: install it from https://rustup.rs"

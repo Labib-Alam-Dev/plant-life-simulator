@@ -48,3 +48,4 @@ later, and `git init` needs `--object-format=sha256` before fetching from it.
 - 2026-12-27: Set up the Blood and Rust workspace, with one soil-spreading function in Blood called and
   tested from Rust, setup scripts for Windows and Linux, and CI for both.
 - 2026-12-27: Linked the plan from this file and moved CI to checkout v7, which this repository needs.
+- 2026-12-27: Made the setup scripts retry the Blood installer download, after a Windows CI run hit a GitHub 503.
