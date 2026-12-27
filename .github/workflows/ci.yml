@@ -9,7 +9,7 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: sh scripts/setup-linux.sh
       - run: echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood check && blood test
@@ -19,7 +19,7 @@ jobs:
   windows:
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: ./scripts/setup-windows.ps1
         shell: pwsh
       - run: echo "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH

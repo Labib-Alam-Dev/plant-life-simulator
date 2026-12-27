@@ -11,6 +11,8 @@ a 3D grid of nutrients and water. The winning strategy is to grow the way the ma
 species already grow. Spreading enough seed wins; dying first loses. The owner wants Blood and Rust,
 and subagents for different kinds of work.
 
+The plan is at https://claude.ai/artifact/YVgibG2PYUjLdvNUbNXJKY. Building the game waits for the owner's edits to it.
+
 ## Languages
 
 - **Blood** here means [anomalyco/blood](https://github.com/anomalyco/blood) (blood-lang.org), first
@@ -40,3 +42,4 @@ and subagents for different kinds of work.
 
 - 2026-12-27: Set up the Blood and Rust workspace, with one soil-spreading function in Blood called and
   tested from Rust, setup scripts for Windows and Linux, and CI for both.
+- 2026-12-27: Linked the plan from this file and moved CI to checkout v5.
