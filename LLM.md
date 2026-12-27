@@ -66,4 +66,6 @@ After any change to `sim/` or species traits, run `evolve` and then `contest`.
 - 2026-12-28: Built the whole game: the forest simulation in Blood, evolved growth patterns, the 3D scene, the
   interface, sound and saving. On 16 fresh full-size worlds, copying mature trees won 88% of games (oak 15 of 16,
   pine 11 of 16, birch 16 of 16) and other patterns won 5%.
-- 2026-12-28: Repainted pine needles as round puffs, and added the speed tour, crash reports and a packaging script.
+- 2026-12-28: Added the speed tour, crash reports and a packaging script.
+- 2026-12-28: Redrew pine sprays as bristly shoots, because round puffs looked like broad leaves from afar. Cancelling
+  a new game now stops the forest growing in the background (`World::new_game` returns `None` when told to stop).

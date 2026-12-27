@@ -136,10 +136,11 @@ fn commands(
         match order {
             Command::Start { seed, species } => {
                 let loading = Loading { progress: default(), result: default(), seed: *seed };
-                let (progress, result, seed, species) = (loading.progress.clone(), loading.result.clone(), *seed, *species);
+                let (progress, result, seed, species) = (Arc::downgrade(&loading.progress), loading.result.clone(), *seed, *species);
                 std::thread::spawn(move || {
-                    let world = World::new_game(seed, species, Size::FULL, |p| progress.store(p.to_bits(), Ordering::Relaxed));
-                    *result.lock().unwrap() = Some(world);
+                    // Dropping `Loading` stops the work.
+                    let hear = |p: f32| progress.upgrade().map(|slot| slot.store(p.to_bits(), Ordering::Relaxed)).is_some();
+                    *result.lock().unwrap() = World::new_game(seed, species, Size::FULL, hear);
                 });
                 commands.insert_resource(loading);
                 commands.remove_resource::<Game>();
@@ -161,6 +162,7 @@ fn commands(
                 notices.write(Notice(text));
             },
             Command::Leave => {
+                commands.remove_resource::<Loading>();
                 commands.remove_resource::<Game>();
                 next.set(Screen::Menu);
             }

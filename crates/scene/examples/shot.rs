@@ -65,7 +65,7 @@ fn grown_world(options: &Options) -> Sim {
     if let Ok(world) = Sim::load(&cache) { return world }
     let start = Instant::now();
     let kind = species(plays).expect("plays= takes oak, pine or birch");
-    let mut world = Sim::new_game(seed, kind, if small { Size::SMALL } else { Size::FULL }, |_| {});
+    let mut world = Sim::new_game(seed, kind, if small { Size::SMALL } else { Size::FULL }, |_| true).unwrap();
     for _ in 0..days * DAY { world.tick() }
     println!("grew a world in {:.0?}", start.elapsed());
     if let Err(e) = world.save(&cache) { println!("couldn't keep it: {e}") }

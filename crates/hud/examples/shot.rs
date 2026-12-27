@@ -113,7 +113,7 @@ fn grown(species_id: u32, days: u32, good: bool) -> World {
     if let Ok(world) = World::load(&file) { return world }
     let start = folder.join(format!("{species_id}-start.save"));
     let mut world = World::load(&start).unwrap_or_else(|_| {
-        let world = World::new_game(3, species_id, Size::SMALL, |_| {});
+        let world = World::new_game(3, species_id, Size::SMALL, |_| true).unwrap();
         world.save(&start).expect("/tmp can be written");
         world
     });

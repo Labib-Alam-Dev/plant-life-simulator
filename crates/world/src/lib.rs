@@ -100,17 +100,17 @@ impl World {
     }
 
     /// A forest that has already grown for `FOREST_AGE` days, with the player's seed just planted in it.
-    /// `progress` hears how far along it is, from 0 to 1.
-    pub fn new_game(seed: u32, player_species: u32, size: Size, mut progress: impl FnMut(f32)) -> Self {
+    /// `progress` hears how far along it is, from 0 to 1, and answers whether to go on.
+    pub fn new_game(seed: u32, player_species: u32, size: Size, mut progress: impl FnMut(f32) -> bool) -> Option<Self> {
         let mut world = Self::new(seed, size);
         world.plant_forest();
         let ticks = FOREST_AGE * DAY + 5;
         for t in 0..ticks {
             world.tick();
-            progress(t as f32 / ticks as f32);
+            if !progress(t as f32 / ticks as f32) { return None }
         }
         world.plant_player(player_species, Genes::EVEN);
-        world
+        Some(world)
     }
 
     /// Sows founders of every species across the land that suits them.

@@ -189,16 +189,17 @@ fn twig(species: usize, seed: u32) -> Canvas {
     let wood = [vec3(0.12, 0.09, 0.05), vec3(0.22, 0.13, 0.06), vec3(0.13, 0.07, 0.045)][species];
     let root = vec2(n * 0.5, n * 0.99);
     if species == PINE {
-        // A round, loose puff. Separate shoots blur into broad lobes a few metres away.
-        let heart = root + vec2(0.0, -n * 0.52);
-        c.stroke(root, heart, 4.5, 2.0, wood);
-        for _ in 0..230 {
-            let angle = dice.range(0.0, std::f32::consts::TAU);
-            let from = heart + Vec2::from_angle(angle + dice.range(-0.7, 0.7)) * n * 0.20 * dice.roll().sqrt();
-            // Longer above than below, so that the puff sweeps up.
-            let long = n * dice.range(0.13, 0.25) * (1.0 - 0.25 * angle.sin());
+        // One bristly shoot, like a bottle brush. Round tufts blur into broad lobes a few metres away.
+        let tip = root + vec2(dice.range(-0.04, 0.04) * n, -n * 0.80);
+        c.stroke(root, tip, 4.0, 2.0, wood);
+        for i in 0..120 {
+            let t = 0.10 + 0.90 * i as f32 / 119.0;
+            let side = if i % 2 == 0 { -1.0 } else { 1.0 };
+            // Needles stand out at the foot and close up towards the tip.
+            let lean = side * dice.range(0.25, 1.15) * (1.15 - 0.55 * t);
+            let long = n * dice.range(0.17, 0.27) * (1.0 - 0.25 * t);
             let (tone, _) = leaf_tone(species, &mut dice);
-            needle(&mut c, from, angle, long, 1.3, tone, false);
+            needle(&mut c, root.lerp(tip, t), up + lean, long, 1.9, tone, false);
         }
     } else {
         let (count, long, arms) = if species == OAK { (16, 0.25, 5) } else { (38, 0.115, 9) };
