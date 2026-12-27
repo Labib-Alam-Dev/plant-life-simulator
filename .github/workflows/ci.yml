@@ -15,7 +15,6 @@ jobs:
       - run: blood check && blood test
         working-directory: sim
       - run: cargo test --locked
-      - run: cargo run --locked --release --example speed
   windows:
     runs-on: windows-2025
     steps:
@@ -26,5 +25,6 @@ jobs:
         shell: pwsh
       - run: blood check
         working-directory: sim
+      - run: blood test
+        working-directory: sim
       - run: cargo test --locked
-      - run: cargo run --locked --release --example speed

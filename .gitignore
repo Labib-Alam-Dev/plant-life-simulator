@@ -2,3 +2,5 @@
 *.dll
 *.so
 .blood/
+/dist
+/tour

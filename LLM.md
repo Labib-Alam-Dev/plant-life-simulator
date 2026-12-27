@@ -11,7 +11,7 @@ a 3D grid of nutrients and water. The winning strategy is to grow the way the ma
 species already grow. Spreading enough seed wins; dying first loses. The owner wants Blood and Rust,
 and subagents for different kinds of work.
 
-The plan is at https://claude.ai/artifact/YVgibG2PYUjLdvNUbNXJKY. Building the game waits for the owner's edits to it.
+The plan is at https://claude.ai/artifact/YVgibG2PYUjLdvNUbNXJKY. The owner approved building it on 2026-12-27.
 
 ## Languages
 
@@ -28,9 +28,14 @@ The plan is at https://claude.ai/artifact/YVgibG2PYUjLdvNUbNXJKY. Building the g
 
 ## Layout
 
-- `sim/`: the Blood simulation core, with no file, network or clock access
-- `crates/sim-bridge/`: builds and loads `sim/`, and gives it a safe Rust interface
-- `scripts/`: sets up a machine
+- `sim/`: the Blood simulation: terrain, weather, soil, light, growth, seeds and storms. `types.blood` holds the
+  structs shared with Rust, mirrored in `crates/world/src/types.rs`. Change both, and raise both version numbers.
+- `data/species.toml`: species traits, and the evolved genes the wild trees grow by
+- `crates/world/`: owns the memory, builds and calls the Blood library, new games, saving, computer players
+- `crates/session/`: the game in progress, time and player commands. The scene and the interface both use it.
+- `crates/scene/`: 3D drawing and the camera. All textures and meshes are made in code.
+- `crates/hud/`: menus, sliders, steering, inspection, guide and sound
+- `crates/game/`: the program itself
 
 ## Git
 
@@ -39,9 +44,16 @@ later, and `git init` needs `--object-format=sha256` before fetching from it.
 
 ## Commands
 
-- `cargo test` builds the Blood library and runs the Rust tests
-- `cd sim && blood check && blood test` runs the Blood tests
-- `cargo run --release --example speed` compares Blood and Rust on one soil step
+- `cargo run --release -p plant-life-simulator` plays the game
+- `powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1` makes a folder to double-click or share
+- `cargo test` runs every Rust test, and `cd sim && blood check && blood test` the Blood ones
+- `cargo run --release -p world --example watch` prints how a forest develops
+- `cargo run --release -p world --example contest` checks that copying mature trees wins and other patterns lose
+- `cargo run --release -p world --example evolve` searches for better genes and rewrites `data/species.toml`
+- `cargo run --release -p plant-life-simulator --example tour` measures the frame rate in several views
+- `cargo run -p scene --example shot` and `-p hud --example shot` make pictures without a window
+
+After any change to `sim/` or species traits, run `evolve` and then `contest`.
 
 ## Change log
 
@@ -49,3 +61,9 @@ later, and `git init` needs `--object-format=sha256` before fetching from it.
   tested from Rust, setup scripts for Windows and Linux, and CI for both.
 - 2026-12-27: Linked the plan from this file and moved CI to checkout v7, which this repository needs.
 - 2026-12-27: Made the setup scripts retry the Blood installer download, after a Windows CI run hit a GitHub 503.
+- 2026-12-27: Set up the owner's Windows 11 PC (Blood 0.0.25, LLVM 23.1.7, Visual Studio Build Tools 2022, and the
+  Rust 1.100.1 already there).
+- 2026-12-28: Built the whole game: the forest simulation in Blood, evolved growth patterns, the 3D scene, the
+  interface, sound and saving. On 16 fresh full-size worlds, copying mature trees won 88% of games (oak 15 of 16,
+  pine 11 of 16, birch 16 of 16) and other patterns won 5%.
+- 2026-12-28: Repainted pine needles as round puffs, and added the speed tour, crash reports and a packaging script.

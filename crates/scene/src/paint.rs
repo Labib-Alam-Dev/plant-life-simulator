@@ -189,20 +189,16 @@ fn twig(species: usize, seed: u32) -> Canvas {
     let wood = [vec3(0.12, 0.09, 0.05), vec3(0.22, 0.13, 0.06), vec3(0.13, 0.07, 0.045)][species];
     let root = vec2(n * 0.5, n * 0.99);
     if species == PINE {
-        // Three shoots like bottle brushes.
-        let fork = root + vec2(0.0, -n * 0.30);
-        c.stroke(root, fork, 5.0, 4.0, wood);
-        for (lean, long) in [(-0.62, 0.42), (0.58, 0.44), (0.03, 0.60)] {
-            let dir = Vec2::from_angle(up + lean);
-            let start = if lean.abs() > 0.1 { fork } else { root + vec2(0.0, -n * 0.12) };
-            c.stroke(start, start + dir * n * long, 4.0, 2.0, wood);
-            for i in 0..84 {
-                let t = i as f32 / 84.0;
-                let side = if dice.roll() < 0.5 { -1.0 } else { 1.0 };
-                let spread = dice.range(0.25, 1.05) * (1.0 - t * 0.45) * side;
-                let (tone, _) = leaf_tone(species, &mut dice);
-                needle(&mut c, start + dir * n * long * t, up + lean + spread, n * dice.range(0.15, 0.23), 1.5, tone, false);
-            }
+        // A round, loose puff. Separate shoots blur into broad lobes a few metres away.
+        let heart = root + vec2(0.0, -n * 0.52);
+        c.stroke(root, heart, 4.5, 2.0, wood);
+        for _ in 0..230 {
+            let angle = dice.range(0.0, std::f32::consts::TAU);
+            let from = heart + Vec2::from_angle(angle + dice.range(-0.7, 0.7)) * n * 0.20 * dice.roll().sqrt();
+            // Longer above than below, so that the puff sweeps up.
+            let long = n * dice.range(0.13, 0.25) * (1.0 - 0.25 * angle.sin());
+            let (tone, _) = leaf_tone(species, &mut dice);
+            needle(&mut c, from, angle, long, 1.3, tone, false);
         }
     } else {
         let (count, long, arms) = if species == OAK { (16, 0.25, 5) } else { (38, 0.115, 9) };
