@@ -1,0 +1,99 @@
+/// Builds the land from a world seed: its shape, bedrock, water table, soil types and starting nutrients.
+///
+/// Three habitats come out of it. High loam is dry on top with water far down, sandy ground has bedrock just
+/// below it, and low peat has water almost at the surface.
+namespace plantsim.terrain
+
+/// Smooth noise from -1 to 1.
+fn noise(seed: u32, x: f32, z: f32) -> f32 {
+    let fx = std.f32.floor(x)
+    let fz = std.f32.floor(z)
+    let ix = (fx + 4096.0).to_u32()
+    let iz = (fz + 4096.0).to_u32()
+    let tx = plantsim.smooth(0.0, 1.0, x - fx)
+    let tz = plantsim.smooth(0.0, 1.0, z - fz)
+    let a = plantsim.chance(seed, ix, iz)
+    let b = plantsim.chance(seed, ix + 1, iz)
+    let c = plantsim.chance(seed, ix, iz + 1)
+    let d = plantsim.chance(seed, ix + 1, iz + 1)
+    plantsim.lerp(plantsim.lerp(a, b, tx), plantsim.lerp(c, d, tx), tz) * 2.0 - 1.0
+}
+
+fn hills(seed: u32, x: f32, z: f32) -> f32 {
+    let sum: f32 = 0.0
+    let size: f32 = 1.0
+    let scale: f32 = 1.0
+    for i in 0u32..4u32 {
+        sum += noise(seed + i, x * scale, z * scale) * size
+        size *= 0.45
+        scale *= 2.1
+    }
+    sum
+}
+
+/// Fills one entry a column in `height`, `table` (water level), `rock` (bedrock level) and `zone`
+/// (0 loam, 1 sand, 2 peat), and one entry a cell in the rest.
+pub fn build(env: plantsim.Env, mut height: [f32], mut table: [f32], mut rock: [f32], mut zone: [u8],
+             mut kind: [u8], mut water: [f32], mut nitrogen: [f32], mut phosphorus: [f32]) {
+    let nx = env.nx.to_u64()
+    let ny = env.ny.to_u64()
+    let nz = env.nz.to_u64()
+    let top = env.ny.to_f32() * env.cell
+    let mid = top * 0.34
+    // The low ground sits towards one side and the sand towards another, turned by the seed, so every
+    // world holds all three habitats.
+    let turn = plantsim.chance(env.seed, 7, 7) * std.f32.TAU
+    let ex = std.f32.cos(turn)
+    let ez = std.f32.sin(turn)
+    for z in 0..nz {
+        for x in 0..nx {
+            let c = x + nx * z
+            let wx = (x.to_f32() + 0.5) * env.cell
+            let wz = (z.to_f32() + 0.5) * env.cell
+            let u = (x.to_f32() + 0.5) / env.nx.to_f32() * 2.0 - 1.0
+            let v = (z.to_f32() + 0.5) / env.nz.to_f32() * 2.0 - 1.0
+            let along = u * ex + v * ez
+            let across = v * ex - u * ez
+            let bend = hills(env.seed + 11, wx * 0.05, wz * 0.05) * 0.28
+            let wet = plantsim.smooth(0.12, 0.5, along + bend)
+            let sandy = plantsim.smooth(-0.08, 0.22, across - bend) * (1.0 - wet)
+            let h = mid + hills(env.seed + 23, wx * 0.035, wz * 0.035) * top * 0.045
+                - wet * top * 0.075 + (1.0 - wet) * (1.0 - sandy) * top * 0.03
+                + hills(env.seed + 31, wx * 0.3, wz * 0.3) * 0.12
+            h = plantsim.clamp(h, top * 0.2, top * 0.55)
+            height[c] = h
+            let below = plantsim.lerp(plantsim.lerp(5.2, 6.5, sandy), 0.75, wet)
+            table[c] = h - below - noise(env.seed + 41, wx * 0.2, wz * 0.2) * 0.2
+            let ledge = 1.5 + noise(env.seed + 43, wx * 0.15, wz * 0.15) * 0.4
+            rock[c] = h - plantsim.lerp(plantsim.lerp(8.0, ledge, sandy), 5.0, wet)
+            zone[c] = if wet > 0.5 { 2 } else if sandy > 0.5 { 1 } else { 0 }
+            let rich = 1.0 + 0.6 * hills(env.seed + 53, wx * 0.18, wz * 0.18)
+            let rich_p = 1.0 + 0.6 * hills(env.seed + 59, wx * 0.18, wz * 0.18)
+            for y in 0..ny {
+                let i = x + nx * (z + nz * y)
+                let wy = (y.to_f32() + 0.5) * env.cell
+                let depth = h - wy
+                water[i] = 0.0
+                nitrogen[i] = 0.0
+                phosphorus[i] = 0.0
+                if depth < 0.0 {
+                    kind[i] = plantsim.SOIL_AIR
+                } else if wy < rock[c] {
+                    kind[i] = plantsim.SOIL_ROCK
+                } else {
+                    let k = if zone[c] == 2 { plantsim.SOIL_PEAT } else if zone[c] == 1 { plantsim.SOIL_SAND } else { plantsim.SOIL_LOAM }
+                    kind[i] = k
+                    // Pockets of rich soil break up the even layers.
+                    let pocket = plantsim.clamp(1.0 + 1.6 * noise(env.seed + 61, wx * 0.35 + wy * 0.5, wz * 0.35 - wy * 0.4), 0.2, 2.6)
+                    let surface = std.f32.exp(0.0 - depth / 0.9)
+                    let n_level = if zone[c] == 2 { 0.5 + 0.7 * surface } else if zone[c] == 1 { 0.45 * surface + 0.05 }
+                        else { 0.35 * surface + 0.55 * plantsim.smooth(0.8, 3.0, depth) }
+                    let p_level = if zone[c] == 2 { 0.55 * surface } else if zone[c] == 1 { 0.5 * surface } else { 0.8 * surface + 0.12 }
+                    nitrogen[i] = n_level * rich * pocket
+                    phosphorus[i] = p_level * rich_p * pocket
+                    water[i] = if wy < table[c] { 1.0 } else { plantsim.lerp(0.5, 0.18, plantsim.clamp((wy - table[c]) / 4.0, 0.0, 1.0)) }
+                }
+            }
+        }
+    }
+}

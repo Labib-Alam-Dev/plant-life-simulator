@@ -1,0 +1,9 @@
+[package]
+name = "session"
+version = "0.1.0"
+edition = "2024"
+description = "One game in progress: state, time, player commands. Shared by the 3D scene and the interface"
+
+[dependencies]
+bevy = { version = "0.20", default-features = false, features = ["bevy_state", "std", "multi_threaded", "bevy_log"] }
+world = { path = "../world" }

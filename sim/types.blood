@@ -1,0 +1,253 @@
+/// The data that Blood and Rust share. `crates/world/src/types.rs` mirrors every struct here field for field.
+namespace plantsim
+
+/// Clock, weather and counters for one world. Distances are metres, angles radians, one tick is an hour.
+@repr(C) @derive(Copy)
+pub struct Env {
+    seed: u32
+    tick: u32
+    nx: u32
+    ny: u32
+    nz: u32
+    cell: f32
+    node_count: u32
+    event_count: u32
+    /// Index of the player's plant, or 4294967295.
+    player: u32
+    /// Descendants of the player's plant that have become saplings.
+    established: u32
+    /// 0 to 1, zero at night.
+    daylight: f32
+    /// Unit vector towards the sun.
+    sun_x: f32
+    sun_y: f32
+    sun_z: f32
+    wind_x: f32
+    wind_z: f32
+    /// Metres a second.
+    wind: f32
+    /// 0 to 1.
+    rain: f32
+    /// Scales storms and drought. 1 is normal.
+    harshness: f32
+    /// Goes up each time the node list is packed, which changes node indexes.
+    packs: u32
+}
+
+/// Fixed traits of a species.
+@repr(C) @derive(Copy)
+pub struct Species {
+    /// Sugar made by a square metre of leaf in full sun, each hour.
+    photosynthesis: f32
+    /// Light level at which leaves work at half speed. Shade plants have a low value.
+    half_light: f32
+    /// Water lost by a square metre of leaf in full sun, each hour.
+    thirst: f32
+    /// Nitrogen and phosphorus used for each square metre of leaf.
+    need_n: f32
+    need_p: f32
+    /// Length of one new piece of shoot and root.
+    shoot_step: f32
+    root_step: f32
+    /// Largest leaf area one twig carries.
+    leaf_max: f32
+    /// Angle between a branch and its parent.
+    branch_angle: f32
+    /// Sugar for a cubic metre of wood. Dense wood is also stronger.
+    wood_cost: f32
+    wood_strength: f32
+    /// 0 to 1: how well roots live in waterlogged soil.
+    flood_tolerance: f32
+    /// Sugar for one fruit, and what each seed starts with.
+    fruit_cost: f32
+    seed_sugar: f32
+    /// Metres a seed drifts for each m/s of wind and each metre of height.
+    seed_drift: f32
+    /// Leaf area at which the plant can flower.
+    adult_leaf: f32
+}
+
+/// A growth strategy. Every value is 0 to 1. The player's sliders and the evolved patterns are both this.
+@repr(C) @derive(Copy)
+pub struct Genes {
+    /// Share of growth spent below ground.
+    roots: f32
+    /// Share of above-ground growth spent on leaves instead of wood.
+    leaves: f32
+    /// 0 keeps roots just under the surface, 1 sends them deep.
+    depth: f32
+    /// How often roots fork.
+    root_forks: f32
+    /// 0 grows wide, 1 grows tall.
+    height: f32
+    /// How often shoots fork.
+    branching: f32
+    /// Share of an adult's growth spent on fruit.
+    fruit: f32
+    /// Share of sugar kept back for bad days.
+    reserve: f32
+}
+
+/// One plant. `stage`: 0 empty slot, 1 seed, 2 seedling, 3 sapling, 4 adult, 5 dead and standing.
+@repr(C) @derive(Copy)
+pub struct Plant {
+    stage: u32
+    species: u32
+    /// The plant this family began with.
+    founder: u32
+    generation: u32
+    born: u32
+    died: u32
+    /// Why it died: 1 hunger, 2 thirst, 3 wind, 4 seed failed, 5 cut down.
+    cause: u32
+    /// Seeds let go, and children that became saplings.
+    seeds: u32
+    children: u32
+    x: f32
+    y: f32
+    z: f32
+    genes: Genes
+    sugar: f32
+    water: f32
+    nitrogen: f32
+    phosphorus: f32
+    /// 0 to 1. The plant dies at 0.
+    health: f32
+    /// 0 to 1: how well each need was met lately. The lowest one limits growth.
+    light_ok: f32
+    water_ok: f32
+    nitrogen_ok: f32
+    phosphorus_ok: f32
+    leaf_area: f32
+    wood: f32
+    root_length: f32
+    shoots: u32
+    roots: u32
+    height: f32
+    spread: f32
+    root_depth: f32
+    root_spread: f32
+    /// Sugar made and spent in the last tick.
+    income: f32
+    upkeep: f32
+    /// Where the player is steering: bit 0 steers shoots, bit 1 steers roots.
+    aim: u32
+    shoot_aim_x: f32
+    shoot_aim_y: f32
+    shoot_aim_z: f32
+    root_aim_x: f32
+    root_aim_y: f32
+    root_aim_z: f32
+    // Working values, only meaningful inside a tick.
+    w_shoot: f32
+    w_root: f32
+    w_leaf: f32
+    b_shoot: f32
+    b_root: f32
+    b_leaf: f32
+    fruit_store: f32
+    transpire: f32
+    uptake: f32
+}
+
+/// One piece of stem or root, from its parent's end to `x, y, z`. A parent always comes before its children.
+/// `kind`: 0 removed, 1 shoot, 2 root.
+@repr(C) @derive(Copy)
+pub struct Node {
+    kind: u32
+    plant: u32
+    /// Index of the piece this grows from, or 4294967295 at the base.
+    parent: u32
+    /// 0 for the main stem or taproot, 1 for its branches, and so on.
+    order: u32
+    /// 1 while the end is growing.
+    tip: u32
+    born: u32
+    x: f32
+    y: f32
+    z: f32
+    dx: f32
+    dy: f32
+    dz: f32
+    radius: f32
+    length: f32
+    /// Square metres of leaf.
+    leaf: f32
+    /// Leaf area carried by this piece and everything beyond it.
+    load: f32
+    /// 0 none, up to 1 ripe.
+    fruit: f32
+    /// Average light on a shoot, or usefulness of the soil around a root.
+    food: f32
+    /// Sugar saved towards the next piece.
+    saved: f32
+    /// Working value: sum of the squared radii of the children.
+    pipe: f32
+}
+
+/// Something worth showing. `kind`: 1 sprouted, 2 became a sapling, 3 became an adult, 4 died, 5 branch broke,
+/// 6 seed released, 7 fruit set.
+@repr(C) @derive(Copy)
+pub struct Event {
+    kind: u32
+    plant: u32
+    x: f32
+    y: f32
+    z: f32
+    value: f32
+}
+
+pub const NONE: u32 = 4294967295
+pub const SOIL_AIR: u8 = 0
+pub const SOIL_LOAM: u8 = 1
+pub const SOIL_SAND: u8 = 2
+pub const SOIL_PEAT: u8 = 3
+pub const SOIL_ROCK: u8 = 4
+
+/// A repeatable number from 0 up to 1.
+@overflow(wrap)
+pub fn chance(seed: u32, a: u32, b: u32) -> f32 {
+    let h: u32 = seed ^ (a * 2654435761) ^ (b * 2246822519)
+    h = (h ^ (h >> 16)) * 2246822507
+    h = (h ^ (h >> 13)) * 3266489909
+    h = h ^ (h >> 16)
+    (h >> 8).to_f32() / 16777216.0
+}
+
+pub fn lerp(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+pub fn clamp(v: f32, lo: f32, hi: f32) -> f32 { if v < lo { lo } else if v > hi { hi } else { v } }
+
+pub fn smooth(lo: f32, hi: f32, v: f32) -> f32 {
+    let t = clamp((v - lo) / (hi - lo), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Position to grid cell. Positions outside use the nearest edge.
+@inline
+pub fn cell_at(env: Env, x: f32, y: f32, z: f32) -> u64 {
+    let cx = clamp(x / env.cell, 0.0, env.nx.to_f32() - 1.0).to_u64()
+    let cy = clamp(y / env.cell, 0.0, env.ny.to_f32() - 1.0).to_u64()
+    let cz = clamp(z / env.cell, 0.0, env.nz.to_f32() - 1.0).to_u64()
+    cx + env.nx.to_u64() * (cz + env.nz.to_u64() * cy)
+}
+
+/// Terrain height at a point, blended between the four nearest columns.
+pub fn ground_at(env: Env, height: [f32], x: f32, z: f32) -> f32 {
+    let fx = clamp(x / env.cell - 0.5, 0.0, env.nx.to_f32() - 1.001)
+    let fz = clamp(z / env.cell - 0.5, 0.0, env.nz.to_f32() - 1.001)
+    let ix = fx.to_u64()
+    let iz = fz.to_u64()
+    let tx = fx - ix.to_f32()
+    let tz = fz - iz.to_f32()
+    let nx = env.nx.to_u64()
+    let i = ix + nx * iz
+    lerp(lerp(height[i], height[i + 1], tx), lerp(height[i + nx], height[i + nx + 1], tx), tz)
+}
+
+/// A small world for tests: 16 by 24 by 16 cells.
+pub fn test_env() -> Env {
+    Env { seed: 5, tick: 0, nx: 16, ny: 24, nz: 16, cell: 0.5, node_count: 0, event_count: 0, player: NONE, established: 0,
+        daylight: 0.0, sun_x: 0.0, sun_y: 1.0, sun_z: 0.0, wind_x: 1.0, wind_z: 0.0, wind: 0.0, rain: 0.0,
+        harshness: 1.0, packs: 0 }
+}

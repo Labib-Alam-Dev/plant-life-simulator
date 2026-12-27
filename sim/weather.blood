@@ -1,0 +1,46 @@
+/// The sun, wind and rain. All of it follows from the world seed and the tick.
+namespace plantsim.weather
+
+/// A value that drifts smoothly from hour to hour, 0 to 1.
+fn drift(seed: u32, t: f32) -> f32 {
+    let f = std.f32.floor(t)
+    let i = f.to_u32()
+    plantsim.lerp(plantsim.chance(seed, i, 3), plantsim.chance(seed, i + 1, 3), plantsim.smooth(0.0, 1.0, t - f))
+}
+
+pub fn update(mut env: plantsim.Env) {
+    let hour = (env.tick % 24).to_f32()
+    let day = env.tick / 24
+    let angle = (hour - 6.0) / 12.0 * std.f32.PI
+    let up = std.f32.sin(angle)
+    env.daylight = plantsim.clamp(up * 1.15, 0.0, 1.0)
+    let side = std.f32.cos(angle)
+    let size = std.f32.sqrt(side * side + up * up * 0.8 + 0.2)
+    env.sun_x = side / size
+    env.sun_y = up * 0.894 / size
+    env.sun_z = 0.447 / size
+
+    let raining = plantsim.chance(env.seed, day, 101) < 0.27 / plantsim.clamp(env.harshness, 0.5, 2.0)
+    let start = plantsim.chance(env.seed, day, 102) * 14.0
+    env.rain = if raining && hour >= start && hour < start + 9.0 { 0.5 + 0.5 * plantsim.chance(env.seed, day, 103) } else { 0.0 }
+
+    let t = env.tick.to_f32()
+    let calm = 1.0 + 4.0 * drift(env.seed + 5, t / 9.0) + 1.5 * drift(env.seed + 6, t / 2.5)
+    let stormy = plantsim.chance(env.seed, day, 104) < 0.07
+    let storm = if stormy { std.f32.sin(hour / 24.0 * std.f32.PI) * (9.0 + 9.0 * plantsim.chance(env.seed, day, 105)) } else { 0.0 }
+    env.wind = calm + storm * env.harshness
+    let heading = (drift(env.seed + 8, t / 40.0) * 2.0 - 0.3) * std.f32.PI
+    env.wind_x = std.f32.cos(heading)
+    env.wind_z = std.f32.sin(heading)
+}
+
+test "nights are dark and noon is bright" {
+    let e = plantsim.test_env()
+    e.tick = 12
+    update(mut e)
+    assert e.daylight > 0.9
+    assert e.sun_y > 0.8
+    e.tick = 24
+    update(mut e)
+    assert e.daylight == 0.0
+}

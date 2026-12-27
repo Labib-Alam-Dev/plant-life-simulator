@@ -1,0 +1,13 @@
+[package]
+name = "world"
+version = "0.1.0"
+edition = "2024"
+description = "The living world: owns its memory, runs the Blood simulation, creates and saves games"
+
+[dependencies]
+libloading = "0.9"
+
+bytemuck = { version = "1", features = ["derive"] }
+lz4_flex = "0.11"
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"

@@ -1,0 +1,98 @@
+# The species in the game. Each needs its own habitat: "loam" (dry on top, water far down), "sand" (rock just
+# below) or "peat" (water almost at the surface). `sim/types.blood` explains every trait and gene.
+#
+# `genes` are the evolved patterns that the mature trees grow by. `cargo run --release --example evolve`
+# finds them. Don't set them by hand.
+
+[[species]]
+name = "Oak"
+latin = "Quercus robur"
+habitat = "loam"
+[species.traits]
+photosynthesis = 0.62
+half_light = 0.35
+thirst = 0.30
+need_n = 0.16
+need_p = 0.06
+shoot_step = 0.42
+root_step = 0.38
+leaf_max = 0.55
+branch_angle = 1.05
+wood_cost = 420.0
+wood_strength = 1.5
+flood_tolerance = 0.1
+fruit_cost = 7.0
+seed_sugar = 5.0
+seed_drift = 0.10
+adult_leaf = 16.0
+[species.genes]
+roots = 0.5
+leaves = 0.6
+depth = 0.85
+root_forks = 0.4
+height = 0.55
+branching = 0.5
+fruit = 0.5
+reserve = 0.3
+
+[[species]]
+name = "Pine"
+latin = "Pinus sylvestris"
+habitat = "sand"
+[species.traits]
+photosynthesis = 0.50
+half_light = 0.40
+thirst = 0.17
+need_n = 0.09
+need_p = 0.035
+shoot_step = 0.40
+root_step = 0.42
+leaf_max = 0.45
+branch_angle = 1.25
+wood_cost = 300.0
+wood_strength = 1.2
+flood_tolerance = 0.15
+fruit_cost = 4.5
+seed_sugar = 3.6
+seed_drift = 0.30
+adult_leaf = 13.0
+[species.genes]
+roots = 0.55
+leaves = 0.6
+depth = 0.15
+root_forks = 0.5
+height = 0.7
+branching = 0.4
+fruit = 0.5
+reserve = 0.3
+
+[[species]]
+name = "Birch"
+latin = "Betula pubescens"
+habitat = "peat"
+[species.traits]
+photosynthesis = 0.72
+half_light = 0.60
+thirst = 0.36
+need_n = 0.14
+need_p = 0.05
+shoot_step = 0.44
+root_step = 0.34
+leaf_max = 0.40
+branch_angle = 0.80
+wood_cost = 260.0
+wood_strength = 0.9
+flood_tolerance = 0.45
+fruit_cost = 3.6
+seed_sugar = 3.0
+seed_drift = 0.36
+adult_leaf = 12.0
+[species.genes]
+roots = 0.25
+leaves = 0.65
+depth = 0.05
+root_forks = 0.5
+height = 0.75
+branching = 0.5
+fruit = 0.5
+reserve = 0.2

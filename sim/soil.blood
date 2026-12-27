@@ -1,58 +1,99 @@
-/// The underground grid: how water and nutrients spread between soil cells.
+/// Water and nutrients moving through the ground.
 ///
 /// Cells are stored x first, then z, then y (`x + nx * (z + nz * y)`), with y = 0 at the bottom.
 namespace plantsim.soil
 
-/// One step of spreading. Each cell trades `rate * difference` with its six neighbours, and nothing
-/// crosses the edge of the grid, so the total amount stays the same. `rate` must be at most 1/6 to
-/// stay stable. `dst` receives the result.
-pub fn spread(src: [f32], mut dst: [f32], nx: u64, ny: u64, nz: u64, rate: f32) {
+/// Most water that stays put against gravity. Sand holds little, peat a lot.
+fn holds(kind: u8) -> f32 {
+    if kind == plantsim.SOIL_SAND { 0.24 } else if kind == plantsim.SOIL_PEAT { 0.75 } else { 0.42 }
+}
+
+/// Rain, drainage, evaporation and slow renewal, for `hours` hours at once. `height`, `table` and `rock`
+/// have one entry a column.
+pub fn update(env: plantsim.Env, height: [f32], table: [f32], kind: [u8],
+              mut water: [f32], mut nitrogen: [f32], mut phosphorus: [f32], hours: f32) {
+    let nx = env.nx.to_u64()
+    let nz = env.nz.to_u64()
     let layer = nx * nz
-    for y in 0..ny {
-        for z in 0..nz {
-            let row = nx * (z + nz * y)
-            for x in 0..nx {
-                let i = row + x
-                let here = src[i]
-                let flow: f32 = 0.0
-                if x > 0 { flow += src[i - 1] - here }
-                if x + 1 < nx { flow += src[i + 1] - here }
-                if z > 0 { flow += src[i - nx] - here }
-                if z + 1 < nz { flow += src[i + nx] - here }
-                if y > 0 { flow += src[i - layer] - here }
-                if y + 1 < ny { flow += src[i + layer] - here }
-                dst[i] = here + rate * flow
+    let most = env.ny.to_u64() - 1
+    for c in 0..layer {
+        let surface = std.num.min((height[c] / env.cell - 0.5).to_u64(), most)
+        // Upwards from the lowest cell, so water falls one cell at a time.
+        for y in 1..=surface {
+            let i = c + layer * y
+            let k = kind[i]
+            if k != plantsim.SOIL_ROCK && k != plantsim.SOIL_AIR {
+                let wy = (y.to_f32() + 0.5) * env.cell
+                if wy < table[c] {
+                    water[i] += (1.0 - water[i]) * 0.5
+                } else {
+                    let under = i - layer
+                    if kind[under] != plantsim.SOIL_ROCK {
+                        let hold = holds(k)
+                        let fast: f32 = if k == plantsim.SOIL_SAND { 0.35 } else { 0.14 }
+                        let extra = water[i] - hold
+                        if extra > 0.0 {
+                            let fall = std.num.min(extra * std.num.min(fast * hours, 0.9), 1.0 - water[under])
+                            if fall > 0.0 {
+                                water[i] -= fall
+                                water[under] += fall
+                                // Nitrate dissolves and goes down with the water. Phosphorus stays.
+                                let wash = nitrogen[i] * fall * 0.12
+                                nitrogen[i] -= wash
+                                nitrogen[under] += wash
+                            }
+                        }
+                        // Damp soil below wets drier soil above.
+                        let rise = (water[under] - water[i]) * 0.006 * hours
+                        if rise > 0.0 && water[i] < hold {
+                            water[i] += rise
+                            if (y.to_f32() - 0.5) * env.cell >= table[c] { water[under] -= rise }
+                        }
+                    }
+                }
+            }
+        }
+        // The top is wetted by rain, dried by sun and grass, and fed by rotting litter.
+        let s = c + layer * surface
+        if kind[s] != plantsim.SOIL_ROCK && kind[s] != plantsim.SOIL_AIR {
+            water[s] = std.num.min(water[s] + env.rain * 0.075 * hours, 1.0)
+            for d in 0u64..3u64 {
+                if surface > d {
+                    let i = s - layer * d
+                    if kind[i] != plantsim.SOIL_ROCK {
+                        let share: f32 = if d == 0 { 0.016 } else if d == 1 { 0.007 } else { 0.003 }
+                        water[i] = water[i] * (1.0 - share * (0.2 + env.daylight) * hours * env.harshness)
+                        let litter: f32 = if d == 0 { 1.0 } else if d == 1 { 0.5 } else { 0.2 }
+                        nitrogen[i] += 0.0011 * litter * hours * plantsim.clamp(1.0 - nitrogen[i], 0.0, 1.0)
+                        phosphorus[i] += 0.0008 * litter * hours * plantsim.clamp(1.0 - phosphorus[i], 0.0, 1.0)
+                    }
+                }
             }
         }
     }
 }
 
-/// `spread` for Rust. Returns false, and changes nothing, when the sizes or the rate are wrong.
-@export("plantsim_soil_spread")
-pub fn c_spread(src: [f32], mut dst: [f32], nx: u32, ny: u32, nz: u32, rate: f32) -> bool {
-    let cells = nx.to_u64() * ny.to_u64() * nz.to_u64()
-    if src.len() != cells || dst.len() != cells { return false }
-    if !(rate >= 0.0 && rate <= 0.1666667) { return false }
-    spread(src, mut dst, nx.to_u64(), ny.to_u64(), nz.to_u64(), rate)
-    true
-}
-
-/// Changes whenever an exported function's arguments change, so Rust can refuse an old library.
-@export("plantsim_abi_version")
-pub fn c_abi_version() -> u32 { 1 }
-
-test "spreading keeps the total and moves outward" {
-    let src: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 8.0, 0.0, 0.0, 0.0, 0.0]
-    let dst: Vec<f32> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-    spread(src, mut dst, 3, 1, 3, 0.125)
-    assert dst[4] == 4.0
-    assert dst[1] == 1.0
-    assert dst[0] == 0.0
-}
-
-test "wrong sizes are refused" {
-    let src: Vec<f32> = [1.0, 2.0]
-    let dst: Vec<f32> = [0.0, 0.0]
-    assert !c_spread(src, mut dst, 3, 1, 1, 0.1)
-    assert !c_spread(src, mut dst, 2, 1, 1, 0.5)
+test "rain soaks in and nothing goes below zero" {
+    let env = plantsim.test_env()
+    let columns: u64 = 256
+    let cells: u64 = 6144
+    let height = Vec.filled<f32>(columns, 0.0)
+    let table = Vec.filled<f32>(columns, 0.0)
+    let rock = Vec.filled<f32>(columns, 0.0)
+    let zone = Vec.filled<u8>(columns, 0)
+    let kind = Vec.filled<u8>(cells, 0)
+    let water = Vec.filled<f32>(cells, 0.0)
+    let n = Vec.filled<f32>(cells, 0.0)
+    let p = Vec.filled<f32>(cells, 0.0)
+    plantsim.terrain.build(env, mut height, mut table, mut rock, mut zone, mut kind, mut water, mut n, mut p)
+    let before: f32 = 0.0
+    for w in water { before += w }
+    env.rain = 1.0
+    for _ in 0..20 { update(env, height, table, kind, mut water, mut n, mut p, 1.0) }
+    let after: f32 = 0.0
+    for w in water {
+        assert w >= 0.0 && w <= 1.0001
+        after += w
+    }
+    assert after > before
 }

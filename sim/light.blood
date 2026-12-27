@@ -1,0 +1,67 @@
+/// How much sun reaches each point of the air, given all the leaves in the way.
+namespace plantsim.light
+
+/// Adds up leaf area in each cell, as square metres of leaf over each square metre of ground.
+pub fn count_leaves(env: plantsim.Env, nodes: [plantsim.Node], mut shade: [f32]) {
+    for s in mut shade { s = 0.0 }
+    let per = 1.0 / (env.cell * env.cell)
+    for i in 0..env.node_count.to_u64() {
+        if nodes[i].leaf > 0.0 {
+            shade[plantsim.cell_at(env, nodes[i].x, nodes[i].y, nodes[i].z)] += nodes[i].leaf * per
+        }
+    }
+}
+
+/// Carries light down from the top layer. Two thirds follow the sun's slant and the rest falls straight.
+pub fn cast(env: plantsim.Env, shade: [f32], mut light: [f32]) {
+    let nx = env.nx.to_u64()
+    let nz = env.nz.to_u64()
+    let layer = nx * nz
+    let ny = env.ny.to_u64()
+    let steep = std.num.max(env.sun_y, 0.35)
+    // Whole cells moved sideways for each layer down, varied by layer so the average slant is right.
+    let lean_x = plantsim.clamp(env.sun_x / steep, -1.6, 1.6)
+    let lean_z = plantsim.clamp(env.sun_z / steep, -1.6, 1.6)
+    for x in 0..layer { light[x + layer * (ny - 1)] = 1.0 }
+    for down in 1..ny {
+        let y = ny - 1 - down
+        let k = down.to_f32()
+        let sx = (std.f32.floor(lean_x * k) - std.f32.floor(lean_x * (k - 1.0))).to_i64()
+        let sz = (std.f32.floor(lean_z * k) - std.f32.floor(lean_z * (k - 1.0))).to_i64()
+        for z in 0..nz {
+            let from_z = z.to_i64() + sz
+            for x in 0..nx {
+                let i = x + nx * z + layer * y
+                let above = i + layer
+                let direct: f32 = 1.0
+                let from_x = x.to_i64() + sx
+                if from_x >= 0 && from_x < nx.to_i64() && from_z >= 0 && from_z < nz.to_i64() {
+                    let j = from_x.to_u64() + nx * from_z.to_u64() + layer * (y + 1)
+                    direct = through(light[j], shade[j])
+                }
+                light[i] = direct * 0.67 + through(light[above], shade[above]) * 0.33
+            }
+        }
+    }
+}
+
+/// Light left after passing leaves.
+@inline
+fn through(light: f32, leaves: f32) -> f32 {
+    if leaves == 0.0 { return light }
+    let a = leaves * 0.42
+    light / (1.0 + a + a * a * 0.5)
+}
+
+test "leaves cast shade below them" {
+    let env = plantsim.test_env()
+    env.sun_x = 0.0
+    env.sun_z = 0.0
+    let shade = Vec.filled<f32>(6144, 0.0)
+    let light = Vec.filled<f32>(6144, 0.0)
+    let under = 8 + 16 * (8 + 16 * 5)
+    shade[8 + 16 * (8 + 16 * 10)] = 4.0
+    cast(env, shade, mut light)
+    assert light[under] < 0.4
+    assert light[2 + 16 * (2 + 16 * 5)] == 1.0
+}

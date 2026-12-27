@@ -1,0 +1,10 @@
+[package]
+name = "scene"
+version = "0.1.0"
+edition = "2024"
+description = "Draws the world in 3D: land, plants, sky, weather and the underground view"
+
+[dependencies]
+bevy = "0.20"
+session = { path = "../session" }
+world = { path = "../world" }

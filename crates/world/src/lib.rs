@@ -1,0 +1,293 @@
+//! The living world. This crate owns the memory, and the Blood code in `sim/` decides what happens in it.
+
+mod save;
+mod sim;
+mod species;
+mod types;
+
+pub use sim::check as check_simulation;
+pub use species::{Habitat, SpeciesInfo, species};
+pub use types::*;
+
+/// Ticks in a day. A tick is an hour of world time.
+pub const DAY: u32 = 24;
+/// Days the forest grows before the player's seed is planted.
+pub const FOREST_AGE: u32 = 70;
+/// Saplings the player needs to win.
+pub const GOAL: u32 = 10;
+/// Most plants alive at once.
+pub const PLANT_SLOTS: usize = 220;
+
+/// How big a world is, in cells of half a metre. `y` is height, and the ground is about a third of the way up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Size {
+    pub x: u32,
+    pub y: u32,
+    pub z: u32,
+    pub nodes: usize,
+}
+
+impl Size {
+    /// 64 by 64 metres, for playing.
+    pub const FULL: Size = Size { x: 128, y: 64, z: 128, nodes: 160_000 };
+    /// 28 by 28 metres, for tests and evolution.
+    pub const SMALL: Size = Size { x: 56, y: 64, z: 56, nodes: 60_000 };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Playing,
+    Won,
+    Lost,
+}
+
+#[derive(Clone, Debug)]
+pub struct World {
+    pub env: Env,
+    pub species: Vec<Species>,
+    pub plants: Vec<Plant>,
+    /// Only the first `env.node_count` are in use.
+    pub nodes: Vec<Node>,
+    /// Only the first `env.event_count` are from the last tick.
+    pub events: Vec<Event>,
+    // One entry a column, x first and then z.
+    pub height: Vec<f32>,
+    pub table: Vec<f32>,
+    pub rock: Vec<f32>,
+    pub zone: Vec<u8>,
+    // One entry a cell, x first, then z, then y.
+    pub kind: Vec<u8>,
+    pub water: Vec<f32>,
+    pub nitrogen: Vec<f32>,
+    pub phosphorus: Vec<f32>,
+    pub shade: Vec<f32>,
+    pub light: Vec<f32>,
+}
+
+impl World {
+    /// Bare land with no plants.
+    pub fn new(seed: u32, size: Size) -> Self {
+        let columns = (size.x * size.z) as usize;
+        let cells = columns * size.y as usize;
+        let env = Env {
+            seed: seed % 1_000_000, nx: size.x, ny: size.y, nz: size.z, cell: 0.5, player: NONE, harshness: 1.0,
+            ..Env::default()
+        };
+        let mut world = Self {
+            env,
+            species: species().iter().map(|s| s.traits).collect(),
+            plants: vec![Plant::default(); PLANT_SLOTS],
+            nodes: vec![Node::default(); size.nodes],
+            events: vec![Event::default(); 512],
+            height: vec![0.0; columns],
+            table: vec![0.0; columns],
+            rock: vec![0.0; columns],
+            zone: vec![0; columns],
+            kind: vec![0; cells],
+            water: vec![0.0; cells],
+            nitrogen: vec![0.0; cells],
+            phosphorus: vec![0.0; cells],
+            shade: vec![0.0; cells],
+            light: vec![1.0; cells],
+        };
+        sim::build(&mut world);
+        sim::light(&mut world);
+        world
+    }
+
+    /// A forest that has already grown for `FOREST_AGE` days, with the player's seed just planted in it.
+    /// `progress` hears how far along it is, from 0 to 1.
+    pub fn new_game(seed: u32, player_species: u32, size: Size, mut progress: impl FnMut(f32)) -> Self {
+        let mut world = Self::new(seed, size);
+        world.plant_forest();
+        let ticks = FOREST_AGE * DAY + 5;
+        for t in 0..ticks {
+            world.tick();
+            progress(t as f32 / ticks as f32);
+        }
+        world.plant_player(player_species, Genes::EVEN);
+        world
+    }
+
+    /// Sows founders of every species across the land that suits them.
+    pub fn plant_forest(&mut self) {
+        let step = 5.0;
+        let (wide, long) = (self.width(), self.length());
+        let mut row = 0;
+        let mut z = 2.5;
+        while z < long - 1.5 {
+            let mut x = if row % 2 == 0 { 2.0 } else { 4.5 };
+            while x < wide - 1.5 {
+                let a = self.chance(x as u32 * 31 + 1, z as u32 * 17 + 3);
+                let b = self.chance(x as u32 * 13 + 5, z as u32 * 29 + 7);
+                let (px, pz) = (x + a * 3.0 - 1.5, z + b * 3.0 - 1.5);
+                if self.chance(x as u32 + 91, z as u32 + 57) < 0.72
+                    && let Some(kind) = self.native_at(px, pz)
+                {
+                    let mut genes = species()[kind as usize].genes.to_array();
+                    for (i, gene) in genes.iter_mut().enumerate() {
+                        let shift = self.chance(x as u32 * 7 + i as u32, z as u32 * 11 + 19) - 0.5;
+                        *gene = (*gene + shift * 0.08).clamp(0.0, 1.0);
+                    }
+                    self.sow(kind, px, pz, &Genes::from_array(genes));
+                }
+                x += step;
+            }
+            z += step * 0.86;
+            row += 1;
+        }
+    }
+
+    /// Puts the player's seed in its habitat, in a gap with light, within sight of a mature tree of its kind.
+    pub fn plant_player(&mut self, kind: u32, genes: Genes) {
+        let (x, z) = self.player_spot(kind);
+        let slot = self.sow(kind, x, z, &genes);
+        let slot = if slot == NONE {
+            // Every slot is taken, so the smallest wild plant gives way.
+            let smallest = (0..self.plants.len())
+                .min_by(|&a, &b| self.plants[a].leaf_area.total_cmp(&self.plants[b].leaf_area))
+                .expect("a world has plant slots");
+            for node in &mut self.nodes[..self.env.node_count as usize] {
+                if node.plant == smallest as u32 { node.kind = part::REMOVED }
+            }
+            self.plants[smallest] = Plant::default();
+            self.sow(kind, x, z, &genes)
+        } else {
+            slot
+        };
+        self.env.player = slot;
+        self.env.established = 0;
+    }
+
+    fn player_spot(&self, kind: u32) -> (f32, f32) {
+        let mut best = (self.width() / 2.0, self.length() / 2.0);
+        let mut best_score = f32::MIN;
+        let mut z = 2.0;
+        while z < self.length() - 2.0 {
+            let mut x = 2.0;
+            while x < self.width() - 2.0 {
+                let native = self.native_at(x, z) == Some(kind);
+                let y = self.ground(x, z);
+                let lit = self.light[self.cell(x, y + 0.6, z)];
+                let (mut nearest, mut teacher) = (f32::MAX, f32::MAX);
+                for p in self.plants.iter().filter(|p| p.is_alive()) {
+                    let far = ((p.x - x).powi(2) + (p.z - z).powi(2)).sqrt();
+                    nearest = nearest.min(far);
+                    if p.stage == stage::ADULT && p.species == kind { teacher = teacher.min(far) }
+                }
+                let edge = x.min(z).min(self.width() - x).min(self.length() - z).min(8.0) / 8.0;
+                let score = if native { 4.0 } else { 0.0 } + lit * 2.0 + nearest.min(4.0) * 0.5
+                    - (teacher.min(20.0) - 5.0).max(0.0) * 0.08 + edge;
+                if score > best_score {
+                    best_score = score;
+                    best = (x, z);
+                }
+                x += 0.75;
+            }
+            z += 0.75;
+        }
+        best
+    }
+
+    /// Moves the world on by one hour.
+    pub fn tick(&mut self) {
+        sim::tick(self);
+    }
+
+    /// Plants a seed and returns its slot, or `NONE` when every slot is taken.
+    pub fn sow(&mut self, kind: u32, x: f32, z: f32, genes: &Genes) -> u32 {
+        sim::sow(self, kind, x, z, genes)
+    }
+
+    pub fn ground(&self, x: f32, z: f32) -> f32 {
+        sim::ground(self, x, z)
+    }
+
+    pub fn outcome(&self) -> Outcome {
+        match self.player() {
+            None => Outcome::Playing,
+            Some(_) if self.env.established >= GOAL => Outcome::Won,
+            Some(p) if p.stage == stage::DEAD => Outcome::Lost,
+            Some(_) => Outcome::Playing,
+        }
+    }
+
+    pub fn player(&self) -> Option<&Plant> {
+        self.plants.get(self.env.player as usize)
+    }
+
+    pub fn player_mut(&mut self) -> Option<&mut Plant> {
+        self.plants.get_mut(self.env.player as usize)
+    }
+
+    pub fn live_nodes(&self) -> &[Node] {
+        &self.nodes[..self.env.node_count as usize]
+    }
+
+    pub fn recent_events(&self) -> &[Event] {
+        &self.events[..self.env.event_count as usize]
+    }
+
+    /// Cuts off a node of the player's plant and everything beyond it. False if it isn't theirs or is the base.
+    pub fn prune(&mut self, node: usize) -> bool {
+        let player = self.env.player;
+        match self.nodes[..self.env.node_count as usize].get_mut(node) {
+            Some(n) if n.plant == player && n.kind != part::REMOVED && n.parent != NONE => n.kind = part::REMOVED,
+            _ => return false,
+        }
+        for i in node + 1..self.env.node_count as usize {
+            let up = self.nodes[i].parent;
+            if up != NONE && self.nodes[up as usize].kind == part::REMOVED { self.nodes[i].kind = part::REMOVED }
+        }
+        true
+    }
+
+    /// Wakes a bud on the player's plant so that a new branch or root grows there.
+    pub fn wake_bud(&mut self, node: usize) -> bool {
+        let player = self.env.player;
+        match self.nodes[..self.env.node_count as usize].get_mut(node) {
+            Some(n) if n.plant == player && n.kind != part::REMOVED && n.tip == 0 => {
+                n.tip = 1;
+                n.food = n.food.max(0.6);
+                n.born = self.env.tick;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The species whose habitat covers this point.
+    pub fn native_at(&self, x: f32, z: f32) -> Option<u32> {
+        let zone = self.zone[self.column(x, z)];
+        species().iter().position(|s| s.habitat as u8 == zone).map(|i| i as u32)
+    }
+
+    pub fn column(&self, x: f32, z: f32) -> usize {
+        let cx = (x / self.env.cell).clamp(0.0, self.env.nx as f32 - 1.0) as usize;
+        let cz = (z / self.env.cell).clamp(0.0, self.env.nz as f32 - 1.0) as usize;
+        cx + self.env.nx as usize * cz
+    }
+
+    pub fn cell(&self, x: f32, y: f32, z: f32) -> usize {
+        let cy = (y / self.env.cell).clamp(0.0, self.env.ny as f32 - 1.0) as usize;
+        self.column(x, z) + (self.env.nx * self.env.nz) as usize * cy
+    }
+
+    /// Metres along x.
+    pub fn width(&self) -> f32 {
+        self.env.nx as f32 * self.env.cell
+    }
+
+    /// Metres along z.
+    pub fn length(&self) -> f32 {
+        self.env.nz as f32 * self.env.cell
+    }
+
+    /// A repeatable number from 0 up to 1 for this world.
+    fn chance(&self, a: u32, b: u32) -> f32 {
+        let mut h = self.env.seed ^ a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA77);
+        h = (h ^ (h >> 16)).wrapping_mul(0x85EB_CA6B);
+        h = (h ^ (h >> 13)).wrapping_mul(0xC2B2_AE35);
+        ((h ^ (h >> 16)) >> 8) as f32 / 16_777_216.0
+    }
+}

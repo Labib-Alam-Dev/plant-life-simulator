@@ -1,0 +1,12 @@
+[package]
+name = "plant-life-simulator"
+version = "0.1.0"
+edition = "2024"
+description = "Grow one seed in a wild forest"
+
+[dependencies]
+bevy = "0.20"
+hud = { path = "../hud" }
+scene = { path = "../scene" }
+session = { path = "../session" }
+world = { path = "../world" }

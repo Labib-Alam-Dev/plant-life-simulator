@@ -1,0 +1,72 @@
+/// Everything Rust can call. Rust owns all the memory and hands it over as slices, so saving a game is
+/// copying arrays and Blood needs no unsafe code.
+namespace plantsim.exports
+
+/// Goes up whenever a function or shared struct changes, so Rust can refuse an old library.
+@export("plantsim_abi_version")
+pub fn abi_version() -> u32 { 3 }
+
+fn fits(env: plantsim.Env, columns: u64, cells: u64) -> bool {
+    let c = env.nx.to_u64() * env.nz.to_u64()
+    env.nx >= 8 && env.ny >= 8 && env.nz >= 8 && columns == c && cells == c * env.ny.to_u64()
+}
+
+/// Creates the land and sets the first weather. False means the sizes don't match.
+@export("plantsim_build")
+pub fn build(mut env: plantsim.Env, mut height: [f32], mut table: [f32], mut rock: [f32], mut zone: [u8], mut kind: [u8],
+             mut water: [f32], mut nitrogen: [f32], mut phosphorus: [f32]) -> bool {
+    if !fits(env, height.len(), kind.len()) || table.len() != height.len() || rock.len() != height.len() || zone.len() != height.len()
+        || water.len() != kind.len() || nitrogen.len() != kind.len() || phosphorus.len() != kind.len() { return false }
+    plantsim.terrain.build(env, mut height, mut table, mut rock, mut zone, mut kind, mut water, mut nitrogen, mut phosphorus)
+    plantsim.weather.update(mut env)
+    true
+}
+
+/// Moves the whole world on by one hour. False means the sizes don't match.
+@export("plantsim_tick")
+pub fn tick(mut env: plantsim.Env, species: [plantsim.Species], mut plants: [plantsim.Plant], mut nodes: [plantsim.Node],
+            mut events: [plantsim.Event], height: [f32], table: [f32], kind: [u8],
+            mut water: [f32], mut nitrogen: [f32], mut phosphorus: [f32], mut shade: [f32], mut light: [f32]) -> bool {
+    if !fits(env, height.len(), kind.len()) || table.len() != height.len() || water.len() != kind.len() || nitrogen.len() != kind.len()
+        || phosphorus.len() != kind.len() || shade.len() != kind.len() || light.len() != kind.len() || species.len() == 0
+        || env.node_count.to_u64() > nodes.len() { return false }
+    env.tick += 1
+    env.event_count = 0
+    plantsim.weather.update(mut env)
+    if env.tick % 3 == 0 { plantsim.soil.update(env, height, table, kind, mut water, mut nitrogen, mut phosphorus, 3.0) }
+    if env.daylight > 0.0 && (env.tick % 2 == 0 || env.tick < 3) {
+        plantsim.light.count_leaves(env, nodes, mut shade)
+        plantsim.light.cast(env, shade, mut light)
+    }
+    plantsim.grow.exchange(env, species, mut plants, mut nodes, light, mut water, mut nitrogen, mut phosphorus)
+    plantsim.grow.balance(mut env, species, mut plants, mut events)
+    plantsim.grow.grow(mut env, species, mut plants, mut nodes, height, kind, light, water, nitrogen, phosphorus, mut events)
+    if env.tick % 6 == 0 { plantsim.grow.shape(mut env, species, mut plants, mut nodes, mut events) }
+    if env.tick % 48 == 0 { plantsim.grow.pack(mut env, mut nodes) }
+    plantsim.grow.sprout(mut env, mut plants, mut nodes, light, water, mut events)
+    true
+}
+
+/// Plants a seed by hand. Returns its slot, or 4294967295 if there is no room.
+@export("plantsim_sow")
+pub fn sow(env: plantsim.Env, species: [plantsim.Species], mut plants: [plantsim.Plant], height: [f32], kind: u32, x: f32, z: f32,
+           genes: plantsim.Genes) -> u32 {
+    if kind.to_u64() >= species.len() || height.len() != env.nx.to_u64() * env.nz.to_u64() { return plantsim.NONE }
+    plantsim.grow.sow(env, species, mut plants, height, kind, x, z, genes, plantsim.NONE, 0)
+}
+
+/// Terrain height at a point.
+@export("plantsim_ground")
+pub fn ground(env: plantsim.Env, height: [f32], x: f32, z: f32) -> f32 {
+    if height.len() != env.nx.to_u64() * env.nz.to_u64() { return 0.0 }
+    plantsim.ground_at(env, height, x, z)
+}
+
+/// Light reaching each cell right now, for a world that hasn't ticked yet.
+@export("plantsim_light")
+pub fn light(env: plantsim.Env, nodes: [plantsim.Node], mut shade: [f32], mut light: [f32]) -> bool {
+    if shade.len() != light.len() || !fits(env, env.nx.to_u64() * env.nz.to_u64(), light.len()) || env.node_count.to_u64() > nodes.len() { return false }
+    plantsim.light.count_leaves(env, nodes, mut shade)
+    plantsim.light.cast(env, shade, mut light)
+    true
+}
