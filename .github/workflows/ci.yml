@@ -1,0 +1,30 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh scripts/setup-linux.sh
+      - run: echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood check && blood test
+        working-directory: sim
+      - run: cargo test --locked
+      - run: cargo run --locked --release --example speed
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/setup-windows.ps1
+        shell: pwsh
+      - run: echo "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
+        shell: pwsh
+      - run: blood check
+        working-directory: sim
+      - run: cargo test --locked
+      - run: cargo run --locked --release --example speed
