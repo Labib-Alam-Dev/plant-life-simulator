@@ -32,6 +32,11 @@ The plan is at https://claude.ai/artifact/YVgibG2PYUjLdvNUbNXJKY. Building the g
 - `crates/sim-bridge/`: builds and loads `sim/`, and gives it a safe Rust interface
 - `scripts/`: sets up a machine
 
+## Git
+
+This repository uses Git's SHA-256 object format. Tools need to support it: `actions/checkout` must be v7 or
+later, and `git init` needs `--object-format=sha256` before fetching from it.
+
 ## Commands
 
 - `cargo test` builds the Blood library and runs the Rust tests
@@ -42,4 +47,4 @@ The plan is at https://claude.ai/artifact/YVgibG2PYUjLdvNUbNXJKY. Building the g
 
 - 2026-12-27: Set up the Blood and Rust workspace, with one soil-spreading function in Blood called and
   tested from Rust, setup scripts for Windows and Linux, and CI for both.
-- 2026-12-27: Linked the plan from this file and moved CI to checkout v5.
+- 2026-12-27: Linked the plan from this file and moved CI to checkout v7, which this repository needs.
