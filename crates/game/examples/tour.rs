@@ -21,7 +21,7 @@ const STOPS: [Stop; 8] = [
     ("birch", Some(2), 18.0, 10, 0, false),
     ("overview", Some(1), 55.0, 12, 0, false),
     ("night", Some(2), 16.0, 23, 0, false),
-    ("fastest", Some(0), 40.0, 12, 4, false),
+    ("fastest", Some(0), 40.0, 12, 5, false),
     ("roots", Some(0), 14.0, 13, 0, true),
 ];
 const SETTLE: f32 = 4.0;

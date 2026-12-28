@@ -13,6 +13,8 @@ use crate::{
 
 /// Cuts that take more than this share of the leaves or roots ask first.
 const LARGE_CUT: f32 = 0.15;
+/// Radians that one press turns the cut through the ground.
+const TURN: f32 = std::f32::consts::PI / 8.0;
 
 #[derive(Resource, Default)]
 pub struct Picking {
@@ -177,8 +179,8 @@ fn act(
                         Ok(_) => {
                             view.aim = Some(Aim { split, ..default() });
                             if is_root { view.underground = true }
-                            let near = camera.to_distance.min(6.0);
-                            camera.fly_to(Vec3::new(n.x, n.y, n.z), near);
+                            let near = camera.to_distance.min(5.0);
+                            fly_to_node(&mut camera, &game.world, node, near);
                         }
                     }
                 }
@@ -207,9 +209,9 @@ fn act(
             Action::NextEnd => {
                 (view.aim, picking.following) = (None, false);
                 view.picked = next_end(&game.world, view.picked, view.underground);
-                if let Some(n) = view.picked.map(|i| game.world.nodes[i]) {
-                    let near = camera.to_distance.min(5.0);
-                    camera.fly_to(Vec3::new(n.x, n.y, n.z), near);
+                if let Some(node) = view.picked {
+                    let near = camera.to_distance.min(4.0);
+                    fly_to_node(&mut camera, &game.world, node, near);
                 }
             }
             Action::Cut => match view.picked {
@@ -233,6 +235,7 @@ fn act(
                     None => { notices.write(Notice("No mature tree of your kind is alive now".into())); }
                 }
             }
+            Action::TurnCut(steps) => camera.turn_cut(steps * TURN),
             Action::FlyToInspected => if let Some(id) = view.inspected { look_at(&mut camera, &game.world, id) },
             Action::FlyHome => look_at(&mut camera, &game.world, game.world.env.player),
             Action::CloseInspection => view.inspected = None,
@@ -272,6 +275,18 @@ fn cut(game: &mut Game, view: &mut View, picking: &mut Picking, node: usize, not
         notices.write(Notice("Cut off".into()));
     } else {
         notices.write(Notice("The base of the plant can't be cut".into()));
+    }
+}
+
+/// Roots are shown on the cut through the ground, turned to run through them.
+fn fly_to_node(camera: &mut CameraFocus, world: &World, node: usize, distance: f32) {
+    let n = &world.nodes[node];
+    let at = Vec3::new(n.x, n.y, n.z);
+    if n.kind == part::ROOT {
+        let p = &world.plants[n.plant as usize];
+        camera.show_root(Vec3::new(p.x, p.y, p.z), at, distance);
+    } else {
+        camera.fly_to(at, distance);
     }
 }
 

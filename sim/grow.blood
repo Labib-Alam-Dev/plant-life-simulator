@@ -14,6 +14,8 @@ const TWIG: f32 = 0.006
 /// Carbon that goes into each unit of growth, and what a square metre of leaf catches in an hour of full day.
 const CARBON_SHARE: f32 = 0.5
 const CARBON_CATCH: f32 = 0.42
+/// Sugar that a seed grown by hand uses in an hour while it has no leaf.
+const SEED_BREATH: f32 = 0.045
 
 @inline
 fn alive(stage: u32) -> bool { stage >= 2 && stage <= 4 }
@@ -165,12 +167,17 @@ pub fn exchange(env: plantsim.Env, species: [plantsim.Species], mut plants: [pla
             // Wet ground is short of air, so roots there cost more to keep alive.
             let stuffy = plantsim.smooth(0.45, 0.9, w) * (1.0 - tolerant) * 19.0
             // The first few roots get by on the air in the topsoil.
-            if plants[id].manual == 1 { stuffy *= plantsim.clamp(plants[id].roots.to_f32() / 40.0, 0.1, 1.0) }
-            plants[id].upkeep += length * hours * 0.007 * (0.3 + 0.7 * young) * (1.0 + hairy * 0.6) * (1.0 + stuffy) * (1.0 + plants[id].roots.to_f32() * 0.0025)
+            if plants[id].manual == 1 { stuffy *= plantsim.clamp((plants[id].roots.to_f32() - 4.0) / 40.0, 0.02, 1.0) }
+            // A young plant grown by hand has few leaves to feed the roots it had to grow first.
+            let spared: f32 = if plants[id].manual == 1 { plantsim.lerp(0.5, 1.0, plantsim.smooth(0.0, 14.0, plants[id].shoots.to_f32())) } else { 1.0 }
+            plants[id].upkeep += spared * length * hours * 0.007 * (0.3 + 0.7 * young) * (1.0 + hairy * 0.6) * (1.0 + stuffy) * (1.0 + plants[id].roots.to_f32() * 0.0025)
             let rich = richness(plants[id], w, nitrogen[c], phosphorus[c], potassium[c]) * breathe
             nodes[i].food += (rich - nodes[i].food) * 0.1 * hours
             if nodes[i].tip == 1 { plants[id].w_root += root_weight(nodes[i]) }
-            if flooded && plantsim.chance(env.seed + env.tick, i.to_u32(), 77) < (1.0 - tolerant) * 0.03 * hours { nodes[i].kind = 0 }
+            // On a plant grown by hand the first root never drowns, because everything else grows out of it. The next few get
+            // by on the air in the topsoil.
+            let safe = plants[id].manual == 1 && (nodes[i].parent == plantsim.NONE || plants[id].roots < 14)
+            if flooded && !safe && plantsim.chance(env.seed + env.tick, i.to_u32(), 77) < (1.0 - tolerant) * 0.03 * hours { nodes[i].kind = 0 }
         }
     }
 }
@@ -197,6 +204,8 @@ fn richness(p: plantsim.Plant, water: f32, nitrogen: f32, phosphorus: f32, potas
 @inline
 fn leaf_want(n: plantsim.Node, s: plantsim.Species, manual: u32) -> f32 {
     if n.radius > leafy_radius(manual) || n.food < 0.05 { return 0.0 }
+    // The first leaf of a plant grown by hand opens when its shoot is upgraded.
+    if manual == 1 && n.parent == plantsim.NONE && n.level == 0 { return 0.0 }
     std.num.max(leaf_most(n, s) - n.leaf, 0.0) * n.food
 }
 
@@ -236,6 +245,8 @@ pub fn balance(mut env: plantsim.Env, species: [plantsim.Species], mut plants: [
         // Dry or starving tissue slows down, which buys a plant time.
         let awake = 0.2 + 0.8 * plantsim.smooth(0.0, 0.5, p.water_ok)
         p.upkeep *= if p.sugar <= 0.0 { std.num.min(awake, 0.6) } else { awake }
+        // A seed breathes away what it holds, so it can't wait for ever.
+        if p.manual == 1 && p.shoots <= 1 && p.leaf_area == 0.0 { p.upkeep += SEED_BREATH }
         p.sugar += p.income - p.upkeep
         p.mean_income += (p.income - p.mean_income) * 0.025
         p.mean_upkeep += (p.upkeep - p.mean_upkeep) * 0.025
@@ -667,7 +678,8 @@ pub fn sprout(mut env: plantsim.Env, mut plants: [plantsim.Plant], mut nodes: [p
             plants[id].cause = 4
             continue
         }
-        if age < 20 || env.daylight < 0.4 || !room_left(env, nodes, 8) { continue }
+        // The player's seed opens at once, and then waits for the player.
+        if ((age < 20 || env.daylight < 0.4) && id.to_u32() != env.player) || !room_left(env, nodes, 8) { continue }
         // Nothing sprouts in a pond or under a boulder.
         if kind[plantsim.cell_at(env, x, y + env.cell * 0.6, z)] != plantsim.SOIL_AIR && id.to_u32() != env.player { continue }
         let lit = light[plantsim.cell_at(env, x, y + env.cell, z)]
@@ -694,7 +706,7 @@ pub fn sprout(mut env: plantsim.Env, mut plants: [plantsim.Plant], mut nodes: [p
         }
         plants[id].stage = 2
         let base = plantsim.Node { kind: 1, plant: id.to_u32(), parent: plantsim.NONE, order: 0, tip: 1, born: env.tick,
-            x: x, y: y + 0.08, z: z, dx: 0.0, dy: 1.0, dz: 0.0, radius: TWIG, length: 0.08, leaf: 0.09, load: 0.0, fruit: 0.0,
+            x: x, y: y + 0.08, z: z, dx: 0.0, dy: 1.0, dz: 0.0, radius: TWIG, length: 0.08, leaf: if plants[id].manual == 1 { 0.0 } else { 0.09 }, load: 0.0, fruit: 0.0,
             food: lit, saved: 0.0, pipe: 0.0, level: 0 }
         push_node(mut env, mut nodes, base)
         let around = plantsim.chance(env.seed, id.to_u32(), env.tick) * std.f32.TAU

@@ -9,7 +9,8 @@ import bevy_pbr::render::{
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var<uniform> colour: vec4<f32>;
-/// 1 to light the outline of a solid shape, 0 to use the mesh's own fading.
+/// 1 to light the outline of a solid shape, 0 to use the mesh's own fading. The second is 2 for what shows through soil, and
+/// 1 where the mesh's second coordinate says so.
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var<uniform> outline: vec4<f32>;
 
 @vertex
@@ -24,6 +25,11 @@ fn vertex(packed: Vertex) -> VertexOutput {
     out.uv = vertex.uv;
     out.uv_b = vertex.uv_b;
     out.color = vertex.color;
+    if outline.y + vertex.uv_b.y > 1.5 && ambience.eye.w > 0.5 {
+        // Pulled in front of everything, and dimmer where soil lies before it.
+        out.position.z = out.position.w * (0.5 + 0.4 * out.position.z / out.position.w);
+        if dot(at.xz, ambience.cut.xy) < ambience.cut.z - 0.12 { out.color.a *= 0.45; }
+    }
 @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = packed.instance_index;
     return out;

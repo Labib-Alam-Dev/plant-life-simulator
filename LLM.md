@@ -15,7 +15,12 @@ The owner's rules for the design, from 2026-12-28:
 - The world is a 3D grid of points, each one material: air, loam, sand, peat, clay, gravel, rock, water or a mineral.
   They are placed procedurally above and below ground. Above ground varies little, below ground a lot.
 - A tree is connected nodes and branches. A seed starts with one branch node on top and one root node below. The
-  player extends, splits and upgrades nodes, and clicks the points of the grid that new growth goes to. Nothing but leaves grows by itself.
+  player extends, splits and upgrades nodes, and clicks the points of the grid that new growth goes to.
+- A seed doesn't sprout alone. Its first root must find enough water, nitrogen, phosphorus and potassium before the
+  shoot may grow, and the player buys the first leaf with an upgrade. Later leaves come by themselves.
+- Now and then a node extends, splits or upgrades by itself. Relying on that alone must do badly, or kill the plant.
+- Underground is one flat cut through the plant's core, which the player can turn. Never a box dug out around it.
+- A day lasts 5 minutes at normal speed. The fastest speed is 50x.
 - Sunlight, carbon dioxide, water, nitrogen, phosphorus and potassium are the currency.
 - Minerals and springs lie in patches, at the depth where the habitat's own trees root. Pointing at one highlights it
   and shows how much of each it holds.
@@ -61,6 +66,7 @@ later, and `git init` needs `--object-format=sha256` before fetching from it.
 - `cargo test` runs every Rust test, and `cd sim && blood check && blood test` the Blood ones
 - `cargo run --release -p world --example watch` prints how a forest develops
 - `cargo run --release -p world --example contest` checks that copying mature trees wins and other patterns lose
+- `cargo run --release -p world --example pace` measures the days, and real time, to a first leaf, maturity and a win
 - `cargo run --release -p world --example evolve` searches for better genes and rewrites `data/species.toml`
 - `cargo run --release -p plant-life-simulator --example tour` measures the frame rate in several views
 - `cargo run -p scene --example shot` and `-p hud --example shot` make pictures without a window
@@ -109,3 +115,11 @@ After any change to `sim/` or species traits, run `evolve` and then `contest`.
 - 2026-12-28: On the owner's feedback, Extend and Split light up every point of the grid that the node can grow to, in
   the colour of what lies there. Clicking one grows to it, and a split takes one point for each free fork (`Move::Reach`,
   `World::reachable`). This replaced the angle and turn sliders. Computer players still aim by angle.
+- 2026-12-28: On the owner's feedback from playing: the underground view is a flat cut through the plant's core that
+  turns with the camera (right-drag, Turn left and right, or [ and ]), coming back above ground frames the plant again,
+  and the field of view is 65 degrees (it was 47). A day lasts 5 minutes, and 50x is new. Seeds wait for help
+  (`World::germination`), the first leaf is an upgrade, and nodes sometimes grow by themselves (`grow_by_itself`).
+  On 12 small worlds, copying won 92% of 36 games (oak 11, pine 12 and birch 10 of 12), growing like another species
+  18% of 72, and random growth 16 of 36. Middling growth still wins often for oak (9 of 12) and pine (12 of 12).
+  On 24 worlds, copying plants matured around day 42 (oak), 22 (pine) and 20 (birch). Seeds left alone died in all 72
+  games, around day 22. Plants left alone after their first leaf won 7 of 72.

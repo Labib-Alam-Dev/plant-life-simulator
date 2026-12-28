@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use session::{Clock, Game, Overlay, View};
-use world::{Amounts, DAY, Move, NONE, Outcome, Patch, Plant, Refusal, World, event, stage};
+use world::{Amounts, DAY, Germination, Move, NONE, Outcome, Patch, Plant, Refusal, World, event, stage};
 
 use crate::{
     menu::Choice,
@@ -41,6 +41,8 @@ pub struct Facts {
     pub limiting: Option<Need>,
     pub danger: Option<Danger>,
     pub picked: Option<Picked>,
+    /// What the seed still needs before its first leaf.
+    pub germination: Option<Germination>,
     /// Points are being chosen for new growth.
     pub aim: Option<Aiming>,
     /// What the mouse points at underground.
@@ -207,6 +209,7 @@ pub fn gather(
     let ticked = game.revision != last.revision;
     if ticked { story.hour(&me) }
     facts.me = me;
+    facts.germination = world.germination();
     facts.limiting = words::limiting(met(&me));
 
     last.wait -= time.delta_secs();
@@ -243,6 +246,7 @@ pub fn gather(
             health: me.health,
             loss: story.health_loss,
             sugar: me.sugar,
+            leafless: facts.germination.is_some(),
             met: met(&me),
             height: me.height,
             wind: env.wind,

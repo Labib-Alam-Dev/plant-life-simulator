@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, atomic::{AtomicU32, Ordering}};
 use bevy::prelude::*;
 use world::{Event as WorldEvent, Move, Outcome, Size, World};
 
-/// Real seconds for one tick (an hour of world time) at normal speed. A game of 120 days takes about 36 minutes.
-pub const TICK_SECONDS: f32 = 0.75;
-pub const SPEEDS: [f32; 5] = [1.0, 2.0, 4.0, 10.0, 25.0];
+/// Real seconds for one tick (an hour of world time) at normal speed, so that a day lasts five minutes.
+pub const TICK_SECONDS: f32 = 300.0 / world::DAY as f32;
+pub const SPEEDS: [f32; 6] = [1.0, 2.0, 5.0, 10.0, 25.0, 50.0];
 
 #[derive(States, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Screen {

@@ -32,6 +32,8 @@ pub enum Action {
     Underground,
     Show(Overlay),
     NextOverlay,
+    /// Turns the cut through the ground around the plant, by this many steps.
+    TurnCut(f32),
     Mute,
 
     Extend,
@@ -76,13 +78,16 @@ fn press(pressed: On<Activate>, buttons: Query<&Action>, mut actions: MessageWri
 }
 
 /// Keys that work while playing, with what the "How to play" page says about them.
-pub const PLAY_KEYS: [(KeyCode, Action); 17] = [
+pub const PLAY_KEYS: [(KeyCode, Action); 20] = [
     (KeyCode::Space, Action::Pause),
     (KeyCode::Digit1, Action::Speed(0)),
     (KeyCode::Digit2, Action::Speed(1)),
     (KeyCode::Digit3, Action::Speed(2)),
     (KeyCode::Digit4, Action::Speed(3)),
     (KeyCode::Digit5, Action::Speed(4)),
+    (KeyCode::Digit6, Action::Speed(5)),
+    (KeyCode::BracketLeft, Action::TurnCut(1.0)),
+    (KeyCode::BracketRight, Action::TurnCut(-1.0)),
     (KeyCode::Tab, Action::Underground),
     (KeyCode::KeyO, Action::NextOverlay),
     (KeyCode::KeyG, Action::Extend),

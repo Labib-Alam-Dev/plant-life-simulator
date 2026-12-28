@@ -53,6 +53,15 @@ impl Bot {
     /// Makes at most one move.
     pub fn play(&mut self, world: &mut World) {
         let Some(&me) = world.player().filter(|p| p.is_alive()) else { return };
+        if let Some(seed) = world.germination() {
+            // Roots first, but never with what the first leaf costs.
+            let base = world.player_bases()[0].expect("a seed has a shoot");
+            if seed.is_ready() {
+                let _ = world.order(base, Move::Upgrade);
+                return;
+            }
+            if me.sugar < 9.0 || me.roots >= 12 { return }
+        }
         // Enough left over for the night.
         let spare = me.sugar - me.mean_upkeep * (10.0 + 40.0 * self.genes.reserve);
         if spare < 1.0 { return }
@@ -60,7 +69,7 @@ impl Bot {
         if me.stage == stage::SEEDLING { share = share.max(0.4) }
         // First a few roots, and more of them whenever the plant goes short of something from the ground.
         let least = me.water_ok.min(me.nitrogen_ok).min(me.phosphorus_ok).min(me.potassium_ok);
-        let below = me.roots < 4 || least < 0.25 || self.spent[0] <= share * (self.spent[0] + self.spent[1]);
+        let below = me.roots < 4 || me.shoots == 1 && me.leaf_area == 0.0 || least < 0.25 || self.spent[0] <= share * (self.spent[0] + self.spent[1]);
         let kind = if below { part::ROOT } else { part::SHOOT };
         let nodes: Vec<(usize, Node)> = world.live_nodes().iter().copied().enumerate().filter(|(_, n)| n.plant == world.env.player && n.kind == kind).collect();
         let mut ends = vec![true; nodes.len()];

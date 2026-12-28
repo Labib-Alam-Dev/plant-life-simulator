@@ -244,6 +244,13 @@ pub mod soil {
     pub const POTASH: u8 = 10;
 }
 
+/// Values of `Event::value` for `event::BY_ITSELF`.
+pub mod by_itself {
+    pub const EXTENDED: u32 = 0;
+    pub const SPLIT: u32 = 1;
+    pub const UPGRADED: u32 = 2;
+}
+
 /// Values of `Plant::stage`.
 pub mod stage {
     pub const EMPTY: u32 = 0;
@@ -270,6 +277,8 @@ pub mod event {
     pub const BRANCH_BROKE: u32 = 5;
     pub const SEED_RELEASED: u32 = 6;
     pub const FRUIT_SET: u32 = 7;
+    /// The player's plant made a move by itself. Rust adds this one.
+    pub const BY_ITSELF: u32 = 8;
 }
 
 /// Values of `Plant::cause`.

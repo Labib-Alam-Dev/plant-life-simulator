@@ -31,7 +31,7 @@ pub fn ground_point(game: &Game, ray: Ray3d) -> Option<Vec3> {
     None
 }
 
-/// The point of the grid that a ray meets in the opened ground: a part of a patch in front of the cut, or else its face.
+/// The point of the grid that a ray meets on the face of the cut.
 pub fn grid_cell(game: &Game, cut: &Cut, ray: Ray3d) -> Option<usize> {
     if !cut.open { return None }
     let sim = &game.world;
@@ -43,7 +43,6 @@ pub fn grid_cell(game: &Game, cut: &Cut, ray: Ray3d) -> Option<usize> {
         let i = sim.cell(p.x, p.y, p.z);
         if sim.kind[i] == soil::AIR { continue }
         if !cut.dug(p.x, p.z) { return Some(i) }
-        if sim.patch[i] != 0 { return Some(i) }
     }
     None
 }

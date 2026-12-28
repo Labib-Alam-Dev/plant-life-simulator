@@ -16,6 +16,38 @@ fn game(seed: u32) -> World {
     world
 }
 
+/// Opens the player's seed and gives it all it needs for its first leaf.
+fn open_seed(world: &mut World) {
+    while world.player().is_some_and(|p| p.stage == stage::SEED) { world.tick() }
+    let root = world.player_bases()[1].expect("a seed has a root");
+    let me = world.player_mut().expect("a player");
+    (me.sugar, me.carbon) = (50.0, 50.0);
+    let near = world.reachable(root)[0];
+    world.order(root, Move::reach([near])).expect("a seed can always send out a root");
+    for _ in 0..4 { world.tick() }
+    let last = world.live_nodes().len() - 1;
+    while world.germination().is_some_and(|seed| seed.roots < 1.0) {
+        let near = world.reachable(last)[0];
+        world.order(last, Move::reach([near])).expect("it can go on");
+        for _ in 0..4 { world.tick() }
+    }
+}
+
+/// More than enough of everything. What doesn't fit goes to waste with the next tick.
+fn fill(world: &mut World) {
+    let me = world.player_mut().expect("a player");
+    (me.sugar, me.carbon, me.water, me.nitrogen, me.phosphorus, me.potassium) = (50.0, 50.0, 5.0, 5.0, 5.0, 5.0);
+}
+
+/// Brings the player's seed past its first leaf, and returns the node that carries it.
+fn open_leaf(world: &mut World) -> usize {
+    open_seed(world);
+    fill(world);
+    let shoot = world.player_bases()[0].expect("a seed has a shoot");
+    world.order(shoot, Move::Upgrade).expect("it has all it needs");
+    shoot
+}
+
 /// Every byte that a save keeps, by way of a real file.
 fn bytes(world: &World, name: &str) -> (std::path::PathBuf, Vec<u8>) {
     let path = std::env::temp_dir().join(format!("plants-test-{}-{name}.save", std::process::id()));
@@ -126,23 +158,28 @@ fn pruning_takes_off_a_branch_and_all_it_carries() {
 fn moves_cost_what_they_say_and_grow_pieces() {
     let mut world = World::new(10, Size::SMALL);
     world.plant_player(0);
-    while world.player().is_some_and(|p| p.stage == stage::SEED) { world.tick() }
-    let [shoot, root] = world.player_bases().map(|n| n.expect("a seedling starts with a node above and one below"));
-    assert_eq!(world.live_nodes().iter().filter(|n| n.plant == world.env.player).count(), 2);
-    let me = world.player_mut().expect("a player");
-    (me.sugar, me.carbon, me.water, me.nitrogen, me.phosphorus, me.potassium) = (50.0, 50.0, 5.0, 5.0, 5.0, 5.0);
+    let nodes = [open_leaf(&mut world), world.live_nodes().iter().rposition(|n| n.kind == part::ROOT).expect("a root")];
+    let root = nodes[1];
+    let mine = |world: &World| world.live_nodes().iter().filter(|n| n.plant == world.env.player).count();
+    let (start, mut runs) = (mine(&world), 0);
+    fill(&mut world);
 
     let split = Move::Split { angle: 0.8, turn: 0.0 };
-    for node in [shoot, root] {
+    for node in nodes {
         world.order(node, Move::Upgrade).expect("it can be paid for");
+        let forks = world.free_forks(node);
+        assert!(forks > 1);
         let before = world.player().expect("a player").sugar;
         let cost = world.order(node, split).map(|()| before - world.player().expect("a player").sugar).expect("there is room");
         assert!(cost > 0.0);
-        assert_eq!(world.arms_of(node), 2);
+        assert_eq!(world.arms_of(node), forks);
+        runs += forks as usize;
         assert_eq!(world.check(node, split), Err(Refusal::Full));
     }
     for _ in 0..4 { world.tick() }
-    assert_eq!(world.live_nodes().iter().filter(|n| n.plant == world.env.player).count(), 14);
+    // A run that meets something in its way stops short.
+    let grown = mine(&world) - start;
+    assert!(grown > runs * 2 && grown <= runs * 3, "{grown} pieces in {runs} runs");
     world.player_mut().expect("a player").sugar = 0.0;
     assert_eq!(world.check(root, Move::Upgrade), Err(Refusal::TooPoor(0)));
 }
@@ -151,17 +188,18 @@ fn moves_cost_what_they_say_and_grow_pieces() {
 fn growth_goes_to_the_points_that_were_chosen() {
     let mut world = World::new(10, Size::SMALL);
     world.plant_player(0);
-    while world.player().is_some_and(|p| p.stage == stage::SEED) { world.tick() }
-    for node in world.player_bases().map(|n| n.expect("a base")) {
-        let me = world.player_mut().expect("a player");
-        (me.sugar, me.carbon, me.water, me.nitrogen, me.phosphorus, me.potassium) = (50.0, 50.0, 5.0, 5.0, 5.0, 5.0);
+    let shoot = open_leaf(&mut world);
+    for node in [shoot, world.live_nodes().iter().rposition(|n| n.kind == part::ROOT).expect("a root")] {
+        fill(&mut world);
+        // The shoot has had the upgrade that opened its leaf.
+        let forks = world.free_forks(node);
         let near = world.reachable(node);
         assert!(near.len() > 4, "only {} points to choose from", near.len());
         assert!(near.iter().all(|&cell| world.check(node, Move::reach([cell])).is_ok()));
-        // Two at once need a second fork.
         let ends = [near[near.len() - 1], near[near.len() - 2]];
-        assert_eq!(world.check(node, Move::reach(ends)), Err(Refusal::Full));
-        world.order(node, Move::Upgrade).expect("it can be paid for");
+        // Two at once need a second fork.
+        if forks < 2 { assert_eq!(world.check(node, Move::reach(ends)), Err(Refusal::Full)) }
+        if forks < 2 { world.order(node, Move::Upgrade).expect("it can be paid for") }
         world.order(node, Move::reach(ends)).expect("both have room");
         for _ in 0..4 { world.tick() }
         let kind = world.nodes[node].kind;
@@ -205,4 +243,31 @@ fn the_goal_wins_and_death_loses() {
     world.tick();
     assert_eq!(world.outcome(), Outcome::Lost);
     assert!(world.recent_events().iter().any(|e| e.kind == event::DIED && e.plant == world.env.player));
+}
+
+#[test]
+fn a_seed_waits_for_help_and_dies_without_it() {
+    let mut world = World::new(10, Size::SMALL);
+    world.plant_player(0);
+    let mut idle = world.clone();
+    world.tick();
+    let [shoot, root] = world.player_bases().map(|n| n.expect("a seed opens with a node above and one below"));
+    assert_eq!(world.player().expect("a player").leaf_area, 0.0);
+    assert_eq!(world.check(shoot, Move::Upgrade), Err(Refusal::NoGround));
+    assert!(world.check(root, Move::reach(world.reachable(root).into_iter().take(1))).is_ok());
+
+    open_seed(&mut world);
+    let me = world.player_mut().expect("a player");
+    (me.sugar, me.carbon, me.water, me.nitrogen, me.phosphorus, me.potassium) = (50.0, 50.0, 0.3, 5.0, 5.0, 5.0);
+    let up = Move::Extend { angle: 0.0, turn: 0.0 };
+    assert_eq!(world.check(shoot, up), Err(Refusal::NoLeaf));
+    world.order(shoot, Move::Upgrade).expect("it has all it needs");
+    assert_eq!(world.germination(), None);
+    assert!(world.nodes[shoot].leaf > 0.0);
+    world.player_mut().expect("a player").water = 0.3;
+    world.check(shoot, up).expect("it can grow upwards now");
+
+    // Growth by itself never opens the first leaf.
+    for _ in 0..40 * DAY { idle.tick() }
+    assert_eq!(idle.outcome(), Outcome::Lost);
 }

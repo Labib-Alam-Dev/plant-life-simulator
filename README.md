@@ -14,7 +14,8 @@ Run `cargo run --release -p plant-life-simulator`. The first build takes a while
 `scripts\package-windows.ps1` makes a folder with a program you can double-click.
 
 Choose oak, pine or birch and grow it from a seed, node by node: extend, split or upgrade a branch or root, and
-click the glowing points that it should grow to. Every move costs sunlight, carbon dioxide, water or minerals. Minerals stain the soil, so go
+click the glowing points that it should grow to. The seed needs you from the start: send its first root to water and
+minerals, then grow the shoot and upgrade it for its first leaf. Every move costs sunlight, carbon dioxide, water or minerals. Minerals stain the soil, so go
 underground, point at a coloured patch to see what it holds, and send a root there.
 
 You win when 10 of your seedlings become saplings, and lose if your plant dies first. Mature trees of your kind show

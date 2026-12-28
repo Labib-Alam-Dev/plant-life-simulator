@@ -67,6 +67,8 @@ pub fn refusal(why: Refusal, is_root: bool) -> String {
         Refusal::MostLevel => "As good as it gets".into(),
         Refusal::TooPoor(k) => format!("Not enough {} yet", CURRENCIES[k].name.to_lowercase()),
         Refusal::WorldFull => "The forest is too full for more".into(),
+        Refusal::NoGround => "Its roots must find enough water and minerals first".into(),
+        Refusal::NoLeaf => "Upgrade it to open the first leaf before it can grow".into(),
     }
 }
 
@@ -329,6 +331,8 @@ pub struct Vitals {
     /// Health lost in the last hour.
     pub loss: f32,
     pub sugar: f32,
+    /// Still a seed with roots, living on what it was given.
+    pub leafless: bool,
     pub met: [f32; 5],
     pub height: f32,
     pub wind: f32,
@@ -339,6 +343,12 @@ pub struct Vitals {
 pub fn danger(v: &Vitals) -> Option<Danger> {
     let dry = v.met[1] < 0.12;
     let starving = v.sugar <= 0.0;
+    if starving && v.leafless {
+        return Some(Danger { urgent: true, title: "The food in your seed is used up".into(), advice: "It dies soon unless it opens a leaf.".into() });
+    }
+    if v.leafless && v.sugar < 4.0 {
+        return Some(Danger { urgent: false, title: "The food in your seed is running out".into(), advice: "Keep enough sunlight to open the first leaf.".into() });
+    }
     if v.loss > 0.0 && (dry || starving) {
         let left = (v.health / v.loss).ceil() as u32;
         let time = if left >= 48 { format!("about {} days", left / 24) } else { count(left, "hour", "hours") };
@@ -474,7 +484,7 @@ mod tests {
 
     #[test]
     fn danger_names_the_reason_and_the_time_left() {
-        let fine = Vitals { health: 1.0, loss: 0.0, sugar: 5.0, met: [1.0; 5], height: 1.0, wind: 3.0, root_share: 5.0 };
+        let fine = Vitals { leafless: false, health: 1.0, loss: 0.0, sugar: 5.0, met: [1.0; 5], height: 1.0, wind: 3.0, root_share: 5.0 };
         assert_eq!(danger(&fine), None);
         let dry = danger(&Vitals { health: 0.4, loss: 0.01, met: [1.0, 0.0, 1.0, 1.0, 1.0], ..fine }).unwrap();
         assert!(dry.urgent && dry.title.contains("drying out") && dry.title.contains("40 hours"));

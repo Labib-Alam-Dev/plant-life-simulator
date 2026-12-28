@@ -1,6 +1,6 @@
 //! What the player buys for their plant, piece by piece: extending, splitting and upgrading nodes.
 
-use crate::{Node, NONE, Plant, World, part, soil, stage};
+use crate::{Event, Node, NONE, Plant, World, by_itself, event, part, soil, stage};
 
 /// Most upgrades a node can have.
 pub const MOST_LEVEL: u32 = 3;
@@ -13,6 +13,16 @@ const CARBON_SHARE: f32 = 0.5;
 /// Sunlight for a metre of growth.
 const SHOOT_COST: f32 = 3.2;
 const ROOT_COST: f32 = 1.1;
+/// Pieces of root that a seed needs before it can grow upwards: the one it starts with and one run.
+const FIRST_ROOTS: u32 = RUN + 1;
+/// Water that it needs, and the share of what it can hold of each mineral. Its roots have to find them.
+const FIRST_WATER: f32 = 0.25;
+const FIRST_FOOD: f32 = 0.6;
+/// Leaf on the first upgrade of the shoot, in square metres.
+const FIRST_LEAF: f32 = 0.20;
+/// Chance in every hour that the player's plant makes a move by itself, and how many times its cost the plant must own.
+const BY_ITSELF: f32 = 0.015;
+const PLENTY: f32 = 3.0;
 
 /// How much of everything a plant has, or something costs or holds, in the units of `Plant`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -82,6 +92,26 @@ pub enum Refusal {
     TooPoor(usize),
     /// The world holds no more pieces.
     WorldFull,
+    /// The seed can't grow upwards until its roots have found what it needs.
+    NoGround,
+    /// It can't grow upwards before its first leaf is open.
+    NoLeaf,
+}
+
+/// What a seed still needs before it can grow upwards, as shares from 0 to 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Germination {
+    pub roots: f32,
+    pub water: f32,
+    pub nitrogen: f32,
+    pub phosphorus: f32,
+    pub potassium: f32,
+}
+
+impl Germination {
+    pub fn is_ready(self) -> bool {
+        [self.roots, self.water, self.nitrogen, self.phosphorus, self.potassium].iter().all(|&share| share >= 1.0)
+    }
 }
 
 impl Plant {
@@ -242,11 +272,64 @@ impl World {
         if kind == part::ROOT { above < -0.05 } else { above > 0.05 }
     }
 
+    /// How far the player's seed is on its way to its first leaf. `None` once that is open.
+    pub fn germination(&self) -> Option<Germination> {
+        let me = self.player().filter(|p| p.is_alive() && p.stage != stage::SEED && p.manual == 1)?;
+        if me.shoots > 1 || me.leaf_area > 0.0 { return None }
+        let shoot = self.nodes[self.player_bases()[0]?];
+        if shoot.level > 0 || shoot.leaf > 0.0 { return None }
+        let traits = &self.species[me.species as usize];
+        // The same as `nitrogen_room` and its like in `sim/grow.blood`, without leaves.
+        let share = |have: f32, need: f32| (have / (need * 0.8 * FIRST_FOOD)).min(1.0);
+        let roots = self.live_nodes().iter().filter(|n| n.plant == self.env.player && n.kind == part::ROOT).count();
+        Some(Germination {
+            roots: (roots as f32 / FIRST_ROOTS as f32).min(1.0),
+            water: (me.water / FIRST_WATER).min(1.0),
+            nitrogen: share(me.nitrogen, traits.need_n),
+            phosphorus: share(me.phosphorus, traits.need_p),
+            potassium: share(me.potassium, traits.need_k),
+        })
+    }
+
+    /// Now and then the player's plant makes a move by itself, somewhere at random and at the usual price. It never opens
+    /// its own first leaf, and it is too seldom and too blind to live on.
+    pub(crate) fn grow_by_itself(&mut self) {
+        let Some(&me) = self.player().filter(|p| p.is_alive() && p.stage != stage::SEED && p.manual == 1) else { return };
+        let luck = |k: u32| self.chance(self.env.tick, 7000 + k);
+        if luck(0) >= BY_ITSELF { return }
+        let kind = if luck(1) < 0.5 { part::ROOT } else { part::SHOOT };
+        let mine: Vec<usize> = (0..self.env.node_count as usize).filter(|&i| self.nodes[i].plant == self.env.player && self.nodes[i].kind == kind).collect();
+        if mine.is_empty() || (kind == part::SHOOT && self.germination().is_some()) { return }
+        let node = mine[(luck(2) * mine.len() as f32) as usize];
+        let (what, value) = if luck(3) < 0.3 {
+            (Move::Upgrade, by_itself::UPGRADED)
+        } else {
+            let points = self.reachable(node);
+            if points.is_empty() { return }
+            let split = self.free_forks(node) > 1;
+            let pick = |k: u32| points[(luck(k) * points.len() as f32) as usize];
+            let ends = [pick(4), pick(5)];
+            if split && ends[0] != ends[1] { (Move::reach(ends), by_itself::SPLIT) } else { (Move::reach([ends[0]]), by_itself::EXTENDED) }
+        };
+        let Ok(cost) = self.check(node, what) else { return };
+        if me.stores().to_array().iter().zip(cost.to_array()).any(|(have, cost)| *have < cost * PLENTY) { return }
+        self.order(node, what).expect("it was just checked");
+        if let Some(slot) = self.events.get_mut(self.env.event_count as usize) {
+            let n = self.nodes[node];
+            *slot = Event { kind: event::BY_ITSELF, plant: self.env.player, x: n.x, y: n.y, z: n.z, value: value as f32 };
+            self.env.event_count += 1;
+        }
+    }
+
     /// Whether the player can make a move now.
     pub fn check(&self, node: usize, what: Move) -> Result<Amounts, Refusal> {
         let n = self.live_nodes().get(node).ok_or(Refusal::NotYours)?;
         let me = self.player().filter(|p| p.is_alive() && p.stage != stage::SEED).ok_or(Refusal::NotYours)?;
         if n.plant != self.env.player || n.kind == part::REMOVED { return Err(Refusal::NotYours) }
+        if n.kind == part::SHOOT && let Some(seed) = self.germination() {
+            if !seed.is_ready() { return Err(Refusal::NoGround) }
+            if what != Move::Upgrade { return Err(Refusal::NoLeaf) }
+        }
         if what == Move::Upgrade {
             if n.level >= MOST_LEVEL { return Err(Refusal::MostLevel) }
         } else {
@@ -271,6 +354,7 @@ impl World {
         let routes = self.routes(node, what);
         self.player_mut().expect("checked above").pay(cost);
         if what == Move::Upgrade {
+            if self.nodes[node].kind == part::SHOOT && self.germination().is_some() { self.nodes[node].leaf = FIRST_LEAF }
             self.nodes[node].level += 1;
             return Ok(());
         }

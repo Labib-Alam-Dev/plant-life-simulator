@@ -65,7 +65,7 @@ fn spawn(shared: Res<SharedBuffer>, meshes: ResMut<Assets<Mesh>>, mut materials:
     ] {
         commands.spawn((
             Marker { kind, mesh: meshes.reserve_handle(), made: None },
-            MeshMaterial3d(materials.add(GlowMaterial { shared: shared.0.clone(), colour: colour.extend(strength), outline: Vec4::X * outline })),
+            MeshMaterial3d(materials.add(GlowMaterial { shared: shared.0.clone(), colour: colour.extend(strength), outline: vec4(outline, match kind { Kind::Ring | Kind::Pointer => 0.0, Kind::Nodes => 1.0, _ => 2.0 }, 0.0, 0.0) })),
             Transform::default(),
             Visibility::Hidden,
             NoFrustumCulling,
@@ -264,7 +264,7 @@ fn joints(sim: &world::World, distance: f32, underground: bool) -> Surface {
     for (i, n) in mine.take(MARKED) {
         let size = (n.radius * 1.5).max(distance * 0.0042) * (1.0 + 0.4 * n.level as f32);
         let colour = vec3(1.0, 1.0, 1.0).lerp(vec3(0.75, 0.75, 0.75), 1.0 - n.level as f32 / world::MOST_LEVEL as f32);
-        bead(&mut out, vec3(n.x, n.y, n.z), Vec3::Y, Vec2::splat(size), 8, colour, [lean_at(nodes, i).1, 0.0]);
+        bead(&mut out, vec3(n.x, n.y, n.z), Vec3::Y, Vec2::splat(size), 8, colour, [lean_at(nodes, i).1, if n.kind == part::ROOT { 1.0 } else { 0.0 }]);
     }
     out
 }

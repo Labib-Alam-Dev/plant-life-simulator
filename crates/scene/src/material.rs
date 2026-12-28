@@ -115,7 +115,8 @@ pub struct GlowMaterial {
     pub shared: Buffer,
     #[uniform(101)]
     pub colour: Vec4,
-    /// 1 to light the outline of a solid shape, 0 to use the mesh's own fading.
+    /// 1 to light the outline of a solid shape, 0 to use the mesh's own fading. The second is 2 for what shows through soil,
+    /// and 1 where the mesh's second coordinate says so.
     #[uniform(102)]
     pub outline: Vec4,
 }

@@ -91,7 +91,11 @@ fn tell(world: &World, e: &world::Event, told: &mut Told) -> Option<(String, Ton
     if is_mine(world, e) {
         let first = |last: &Option<u32>| last.is_none();
         return match e.kind {
-            event::SPROUTED => say("Your seed has sprouted", Tone::Good),
+            event::SPROUTED => say("Your seed has opened. It waits for its first root.", Tone::Good),
+            event::BY_ITSELF => {
+                let what = ["grew", "split", "upgraded a node"][e.value as usize % 3];
+                say(&format!("Your plant {what} by itself"), Tone::Plain)
+            }
             event::SAPLING => say("Your plant is a sapling now", Tone::Good),
             event::ADULT => say("Your plant is an adult now. It can fruit.", Tone::Good),
             event::FRUIT_SET => {

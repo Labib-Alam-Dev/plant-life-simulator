@@ -7,7 +7,7 @@ mod species;
 pub mod trial;
 mod types;
 
-pub use player::{Amounts, MOST_ARMS, MOST_LEVEL, Move, Refusal, Route};
+pub use player::{Amounts, Germination, MOST_ARMS, MOST_LEVEL, Move, Refusal, Route};
 pub use sim::check as check_simulation;
 pub use species::{Habitat, SpeciesInfo, species};
 pub use types::*;
@@ -206,8 +206,13 @@ impl World {
         self.env.player = slot;
         let me = &mut self.plants[slot as usize];
         me.manual = 1;
-        me.sugar = me.sugar.max(16.0);
-        me.carbon = me.carbon.max(10.0);
+        me.sugar = me.sugar.max(20.0);
+        me.carbon = me.carbon.max(12.0);
+        // What it needs from the ground, its first roots have to find.
+        me.water = 0.04;
+        me.nitrogen *= 0.12;
+        me.phosphorus *= 0.12;
+        me.potassium *= 0.12;
         self.env.established = 0;
     }
 
@@ -276,6 +281,7 @@ impl World {
     /// Moves the world on by one hour.
     pub fn tick(&mut self) {
         sim::tick(self);
+        self.grow_by_itself();
     }
 
     /// Plants a seed and returns its slot, or `NONE` when every slot is taken.
@@ -359,7 +365,7 @@ impl World {
     }
 
     /// A repeatable number from 0 up to 1 for this world.
-    fn chance(&self, a: u32, b: u32) -> f32 {
+    pub(crate) fn chance(&self, a: u32, b: u32) -> f32 {
         let mut h = self.env.seed ^ a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA77);
         h = (h ^ (h >> 16)).wrapping_mul(0x85EB_CA6B);
         h = (h ^ (h >> 13)).wrapping_mul(0xC2B2_AE35);

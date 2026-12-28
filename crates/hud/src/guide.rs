@@ -18,11 +18,11 @@ struct Start {
     roots: u32,
 }
 
-const STEPS: [Step; 7] = [
+const STEPS: [Step; 8] = [
     Step {
         title: "You are a seed",
-        words: "You sprout tomorrow morning. Until then, hold the right mouse button and drag to look around, and scroll to move closer.",
-        done: |f, _, _| f.me.stage != world::stage::SEED,
+        words: "Your seed has opened, and now it waits for you. Hold the right mouse button and drag to look around, and scroll to move closer. Then press Next.",
+        done: |_, _, _| false,
     },
     Step {
         title: "Meet an old tree of your kind",
@@ -31,12 +31,12 @@ const STEPS: [Step; 7] = [
     },
     Step {
         title: "Look at its roots",
-        words: "Press Tab to look underground. Do its roots dive deep, or spread out near the surface?",
+        words: "Press Tab to cut the ground open through the middle of the tree. Drag with the right button to turn the cut. Do its roots dive deep, or spread out near the surface?",
         done: |_, view, _| view.underground,
     },
     Step {
         title: "Grow your first root",
-        words: "Go back to your plant with F. You have one branch node and one root node. Click the root node and press Extend. Every point that the new root can get to lights up. Click one of them.",
+        words: "Go back to your plant with F. You have one branch node and one root node. Click the root node and press Extend. A seed can't grow upwards until its roots have found water and minerals. Every point that the new root can get to lights up. Click one of them.",
         done: |f, _, start| f.me.roots > start.roots.max(1),
     },
     Step {
@@ -45,13 +45,18 @@ const STEPS: [Step; 7] = [
         done: |f, _, _| f.ground.is_some_and(|g| g.patch.is_some()),
     },
     Step {
+        title: "Open your first leaf",
+        words: "The panel on the left shows what your seed still needs. Once every bar is full, click the shoot and upgrade it. That opens the first leaf, and then you can grow upwards. Don't wait too long: the seed lives on its own store.",
+        done: |f, _, _| f.germination.is_none(),
+    },
+    Step {
         title: "Upgrade, then split",
         words: "An upgrade gives a node one more fork, so that it can split. Upgraded roots also drink faster, and upgraded branches carry more leaves.",
         done: |f, _, _| f.picked.as_ref().is_some_and(|p| p.level > 0),
     },
     Step {
         title: "Raise a family",
-        words: "An adult plant fruits and drops seeds. When ten of your seedlings are saplings, you win. Keys 1 to 5 make time pass faster.",
+        words: "An adult plant fruits and drops seeds. When ten of your seedlings are saplings, you win. Keys 1 to 6 make time pass faster.",
         done: |_, _, _| false,
     },
 ];

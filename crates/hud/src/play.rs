@@ -136,10 +136,10 @@ fn top_bar(root: &mut ChildSpawnerCommands) {
                     }
                 });
                 let chosen: [fn(&Facts) -> bool; SPEEDS.len()] =
-                    [|f| running(f, 0), |f| running(f, 1), |f| running(f, 2), |f| running(f, 3), |f| running(f, 4)];
+                    [|f| running(f, 0), |f| running(f, 1), |f| running(f, 2), |f| running(f, 3), |f| running(f, 4), |f| running(f, 5)];
                 for (i, chosen) in chosen.into_iter().enumerate() {
                     text_button(speeds, format!("{}×", SPEEDS[i]), Action::Speed(i), false)
-                        .insert((ChosenIf(chosen), Tip("How fast time passes (keys 1 to 5)")));
+                        .insert((ChosenIf(chosen), Tip("How fast time passes (keys 1 to 6). At 1× a day takes 5 minutes")));
                 }
             });
             right.spawn(row(4.0)).with_children(|menu| {
@@ -181,6 +181,7 @@ fn plant_panel(parent: &mut ChildSpawnerCommands) {
             head.spawn(live_bold(|f| format!("Your {}", f.kind_name.to_lowercase()), HEAD, TEXT));
             head.spawn(live_text(|f| match f.me.stage {
                 stage::DEAD => "Dead".into(),
+                _ if f.germination.is_some() => format!("Seed, {}", words::health_word(f.me.health).to_lowercase()),
                 value => format!("{}, {}", capital(words::stage_name(value)), words::health_word(f.me.health).to_lowercase()),
             }, BODY, MUTED));
         });
@@ -192,13 +193,26 @@ fn plant_panel(parent: &mut ChildSpawnerCommands) {
         ));
         panel.spawn((
             live_text(|f| if f.me.stage == stage::SEED {
-                "Waiting to sprout. A seed needs a day of warmth first.".into()
+                "Your seed is opening.".into()
+            } else if let Some(seed) = f.germination {
+                if seed.is_ready() { "Ready to grow up. Click the shoot and upgrade it to open the first leaf." }
+                else { "It lives on its own store. Extend the root to find what it needs to grow upwards:" }.into()
             } else {
                 words::limiting_text(f.limiting)
             }, SMALL, TEXT),
             // Two lines always, so that the panels below don't jump.
             Node { min_height: px(30), ..default() },
         ));
+        panel.spawn((column(3.0), ShowIf(|f| f.germination.is_some()), Pickable::IGNORE)).with_children(|needs| {
+            let lines: [(&str, Color, fn(&Facts) -> f32); 5] = [
+                ("Roots", LEAF, |f| f.germination.map_or(0.0, |g| g.roots)),
+                ("Water", WATER, |f| f.germination.map_or(0.0, |g| g.water)),
+                ("Nitrogen", NITROGEN, |f| f.germination.map_or(0.0, |g| g.nitrogen)),
+                ("Phosphorus", PHOSPHORUS, |f| f.germination.map_or(0.0, |g| g.phosphorus)),
+                ("Potassium", POTASSIUM, |f| f.germination.map_or(0.0, |g| g.potassium)),
+            ];
+            for (name, color, fill) in lines { meter(needs, name, color, fill); }
+        });
         panel.spawn((
             Node { display: Display::Grid, grid_template_columns: RepeatedGridTrack::flex(2, 1.0), row_gap: px(1), column_gap: px(8), ..default() },
             Pickable::IGNORE,
@@ -257,6 +271,11 @@ fn view_panel(parent: &mut ChildSpawnerCommands) {
     parent.spawn(padded(column(7.0))).with_children(|panel| {
         panel.spawn((button(Action::Underground, false), ChosenIf(|f| f.underground), Tip("Cuts the ground away to show roots (Tab)")))
             .with_child(live_bold(|f| if f.underground { "Back above ground" } else { "Look underground" }.into(), BODY, TEXT));
+        panel.spawn((Node { column_gap: px(6), ..default() }, ShowIf(|f| f.underground), Pickable::IGNORE)).with_children(|line| {
+            for (words, steps, tip) in [("Turn left", 1.0, "Turns the cut around your plant ([, or drag with the right button)"), ("Turn right", -1.0, "Turns the cut around your plant (], or drag with the right button)")] {
+                text_button(line, words, Action::TurnCut(steps), false).insert(Tip(tip)).entry::<Node>().and_modify(|mut node| node.flex_grow = 1.0);
+            }
+        });
         panel.spawn((Node { justify_content: JustifyContent::SpaceBetween, ..row(4.0) }, Pickable::IGNORE)).with_children(|line| {
             let kinds: [(&str, Overlay, fn(&Facts) -> bool); 5] = [
                 ("Soil", Overlay::Soil, |f| shows(f, Overlay::Soil)),

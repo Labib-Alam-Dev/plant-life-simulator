@@ -1,4 +1,4 @@
-//! The underground view: cuts the soil open behind the roots being looked at and shows what is in it.
+//! The underground view: cuts the ground along a flat plane through the core of a plant and shows what is in it.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageSampler, ImageSamplerDescriptor};
@@ -7,7 +7,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use session::{Game, Overlay, View};
-use world::{NONE, World as Sim, soil};
+use world::{World as Sim, soil};
 
 use crate::ambience::SharedBuffer;
 use crate::backdrop::Backdrop;
@@ -18,6 +18,8 @@ use crate::stage::{Stage, land_changed};
 
 /// Layers of the soil grid copied each frame, so that refreshing it never causes a hitch.
 const SLICES: usize = 8;
+/// Metres of bedrock shown below the bottom of the world.
+const DEEPER: f32 = 80.0;
 
 /// The vertical plane where the soil is cut. Everything on the camera's side of it is dug away.
 #[derive(Resource, Default)]
@@ -27,8 +29,8 @@ pub struct Cut {
     normal: Vec2,
     /// Distance of the plane from the origin along `normal`.
     offset: f32,
-    /// How far behind the focus it is.
-    behind: f32,
+    /// The plant it goes through.
+    core: Vec2,
 }
 
 impl Cut {
@@ -102,8 +104,7 @@ fn build_wall(
     commands.insert_resource(Wall { entity, mesh, material, grid, laid: Vec4::ZERO });
 }
 
-/// Turns the cut to face the camera, far enough back that the roots of the player's plant and of the inspected one
-/// stand clear in front of it.
+/// Turns the cut to face the camera, always through the core of the plant being looked at. Circling the plant turns it.
 fn aim_cut(
     stage: Res<Stage>,
     view: Res<View>,
@@ -115,7 +116,7 @@ fn aim_cut(
     mut meshes: ResMut<Assets<Mesh>>,
     mut commands: Commands,
 ) {
-    let (Some(game), Some(mut wall)) = (game, wall) else {
+    let (Some(_), Some(mut wall)) = (game, wall) else {
         cut.open = false;
         return;
     };
@@ -126,29 +127,15 @@ fn aim_cut(
     }
     if !cut.open { return }
 
-    let normal = (-focus.forward().xz()).normalize_or(Vec2::Y);
-    let at = focus.focus.xz();
-    let mut behind: f32 = 0.35;
-    for id in [Some(game.world.env.player), view.inspected].into_iter().flatten().filter(|&id| id != NONE) {
-        let Some(plant) = game.world.plants.get(id as usize) else { continue };
-        let foot = vec2(plant.x, plant.z);
-        if foot.distance(at) < 16.0 { behind = behind.max((at - foot).dot(normal) + plant.root_spread * 0.95 + 0.25) }
-    }
-    // The wall must not hide points that can be chosen.
-    if let Some(aim) = &view.aim {
-        for (cell, _) in &aim.points {
-            let [x, _, z] = game.world.middle(*cell);
-            behind = behind.max((at - vec2(x, z)).dot(normal) + 0.4);
-        }
-    }
-    let behind = behind.min(12.0);
-    cut.behind = if was_open { cut.behind + (behind - cut.behind) * (1.0 - (-time.delta_secs() * 5.0).exp()) } else { behind };
-    cut.normal = normal;
-    cut.offset = at.dot(normal) - cut.behind;
+    // Glides over when the camera flies from one plant to another.
+    let core = focus.core.xz();
+    cut.core = if was_open { cut.core.lerp(core, 1.0 - (-time.delta_secs() * 7.0).exp()) } else { core };
+    cut.normal = (-focus.forward().xz()).normalize_or(Vec2::Y);
+    cut.offset = cut.core.dot(cut.normal);
     let plane = cut.plane();
     if plane.distance_squared(wall.laid) > 1e-7 {
         wall.laid = plane;
-        meshes.insert(wall.mesh.id(), wall_mesh(&stage.land, &cut, at)).expect("the handle was reserved for this mesh");
+        meshes.insert(wall.mesh.id(), wall_mesh(&stage.land, &cut, focus.focus.xz())).expect("the handle was reserved for this mesh");
         commands.entity(wall.entity).insert(Mesh3d(wall.mesh.clone()));
     }
 }
@@ -169,7 +156,7 @@ fn wall_mesh(land: &Land, cut: &Cut, focus: Vec2) -> Mesh {
     for (i, &s) in spots.iter().enumerate() {
         let p = home + along * s;
         let top = land.ground(p.x, p.y) + 0.005;
-        for (y, depth) in [(top, 0.0), (0.0, top)] {
+        for (y, depth) in [(top, 0.0), (-DEEPER, top + DEEPER)] {
             places.push([p.x, y, p.y]);
             normals.push([cut.normal.x, 0.0, cut.normal.y]);
             uvs.push([p.dot(along), depth]);

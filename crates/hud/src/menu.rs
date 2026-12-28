@@ -217,8 +217,8 @@ pub fn how_to_page(parent: &mut ChildSpawnerCommands) {
                 for (head, body) in [
                     ("The goal", goal.as_str()),
                     ("Learn from old trees", "Each kind of tree has a way of growing that suits its soil. The mature trees around you already do it. Fly to one of your kind, look at it underground, and read how it differs from you."),
-                    ("Then grow like it", "You start with one branch node and one root node. Click a node, choose Extend or Split, and click the glowing points that it should grow to. Upgrade a node to split it further. Shape your roots like theirs."),
-                    ("Earn and spend", "Leaves catch sunlight and carbon dioxide. Roots bring in water, nitrogen, phosphorus and potassium. Every move costs some of them. Leaves and fruit grow by themselves."),
+                    ("Then grow like it", "First your seed needs roots that find water and minerals. Then you can upgrade its shoot to open the first leaf. Click a node, choose Extend or Split, and click the glowing points that it should grow to. Upgrade a node to split it further. Shape your roots like theirs."),
+                    ("Earn and spend", "Leaves catch sunlight and carbon dioxide. Roots bring in water, nitrogen, phosphorus and potassium. Every move costs some of them. Now and then a node grows by itself, but far too seldom to live on."),
                     ("Find the patches", "Minerals lie in coloured patches and water in springs. Rest the mouse on one underground to see how much it holds."),
                 ] {
                     left.spawn((column(1.0), Pickable::IGNORE)).with_children(|one| {
@@ -243,13 +243,14 @@ pub fn how_to_page(parent: &mut ChildSpawnerCommands) {
     });
 }
 
-const KEYS: [(&str, &str); 21] = [
-    ("Right drag", "Look around"),
+const KEYS: [(&str, &str); 22] = [
+    ("Right drag", "Look around, and turn the cut"),
     ("Middle drag, WASD", "Move the camera"),
     ("Wheel, Q, E", "Move closer or further away"),
     ("F", "Go back to your plant"),
     ("Click", "Pick a node, or inspect a wild plant"),
     ("Tab", "Look underground"),
+    ("[ and ]", "Turn the cut through the ground"),
     ("O", "Next soil colouring"),
     ("V", "Find a mature tree of your kind"),
     ("G", "Extend the picked node: click a glowing point"),
@@ -259,7 +260,7 @@ const KEYS: [(&str, &str); 21] = [
     ("N", "Pick your next end"),
     ("X", "Cut it off"),
     ("Space", "Pause"),
-    ("1 to 5", "Speed of time"),
+    ("1 to 6", "Speed of time"),
     ("M", "Sound on or off"),
     ("H", "This page"),
     ("Esc", "Pause menu"),

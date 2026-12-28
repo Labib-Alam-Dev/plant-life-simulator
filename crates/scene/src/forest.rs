@@ -324,6 +324,8 @@ fn pose(
         let plant = &game.world.plants[i];
         let mine = i as u32 == game.world.env.player;
         let inspected = view.inspected == Some(i as u32);
+        // Trees standing on ground that was dug away would block the view, and their roots would hang in the air.
+        let hidden = cut.open && !mine && !inspected && cut.dug(plant.x, plant.z);
         if let Ok((mut place, mut shown)) = stems.get_mut(slot.stem) {
             let turn = if plant.stage == stage::DEAD && plant.cause == cause::WIND {
                 let t = ((now - plant.died as f32) / 3.0).clamp(0.0, 1.0);
@@ -332,8 +334,6 @@ fn pose(
                 Quat::IDENTITY
             };
             if place.rotation != turn { place.rotation = turn }
-            // Trees standing on ground that was dug away would block the view of the roots.
-            let hidden = cut.open && !mine && !inspected && cut.dug(plant.x, plant.z);
             shown.set_if_neq(if hidden { Visibility::Hidden } else { Visibility::Inherited });
         }
         let mut paint = |entity: Entity, material: &Handle<_>, show: Option<bool>| {
@@ -344,6 +344,6 @@ fn pose(
         let species = slot.species as usize;
         paint(slot.wood.0, if plant.stage == stage::DEAD { &palette.deadwood } else { &palette.bark[species] }, None);
         let roots = if mine { &palette.own_roots } else { &palette.roots };
-        paint(slot.roots.0, roots, Some(view.underground && slot.below.print.is_some()));
+        paint(slot.roots.0, roots, Some(view.underground && !hidden && slot.below.print.is_some()));
     }
 }
