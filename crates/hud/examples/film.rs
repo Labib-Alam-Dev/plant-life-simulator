@@ -1,4 +1,4 @@
-//! Films one whole game, from the seed to the win, played by the computer player that copies its own kind.
+//! Films one whole game in auto mode, from the seed to the win.
 //!
 //! `cargo run --release -p hud --example film -- <out.mp4> [species=0] [seed=1] [width=1920] [height=1080] [every=1]
 //! [size=full] [settle=40] [ffmpeg=ffmpeg] [stills=folder] [only=shot]`
@@ -27,10 +27,12 @@ use bevy::{
 };
 use hud::{Action, BOLD, HudPlugin};
 use scene::{CameraFocus, Forest, SceneCamera, ScenePlugin};
-use session::{Clock, Conducted, Game, Happened, Screen, SessionPlugin, View};
-use world::{DAY, Env, Outcome, Size, World, part, species, stage, trial::Bot};
+use session::{Auto, Clock, Conducted, Game, Happened, Screen, SessionPlugin, View};
+use world::{DAY, Env, Outcome, Size, World, part, stage, trial::Bot};
 
 const FPS: u32 = 30;
+/// Seconds into the film at which auto mode goes on.
+const AUTO_AT: f32 = 3.5;
 /// Pictures on their way from the graphics card at most.
 const PENDING: u32 = 6;
 
@@ -71,7 +73,7 @@ fn shots(s: &Story) -> Vec<Shot> {
     let roots = s.leaf + (s.adult - s.leaf) * 2 / 5;
     let spread = s.adult + (s.seed.max(s.adult) - s.adult) * 2 / 3;
     vec![
-        shot(5.0, 3, Look::Plant, 0.10, "One seed in a wild forest. A computer player makes the moves, and time is sped up.", false),
+        shot(8.0, 0, Look::Plant, 0.10, "One seed in a wild forest. Auto in the top bar makes every move from here. Time is sped up.", false),
         shot(15.0, s.leaf.saturating_sub(1).max(4), Look::Roots, 0.05, "First, the root has to find water and minerals.", true),
         shot(8.0, s.leaf + 14, Look::Plant, 0.12, "Then the shoot can open its first leaf.", true),
         shot(15.0, roots, Look::Roots, 0.09, "It grows its roots the way the old trees of its kind do. Rival roots flash pink.", false),
@@ -84,9 +86,9 @@ fn shots(s: &Story) -> Vec<Shot> {
 }
 
 /// Plays the game to its end, and tells when things happened if it was won.
-fn rehearse(start: &World, kind: u32) -> Option<Story> {
+fn rehearse(start: &World) -> Option<Story> {
     let mut world = start.clone();
-    let mut bot = bot(&world, kind);
+    let mut bot = bot(&world);
     let mut s = Story::default();
     for hour in 1..=130 * DAY {
         world.tick();
@@ -108,9 +110,8 @@ fn rehearse(start: &World, kind: u32) -> Option<Story> {
     None
 }
 
-fn bot(world: &World, kind: u32) -> Bot {
-    Bot::new(species()[kind as usize].genes, world.env.seed.wrapping_mul(31) + kind + 7)
-}
+/// The player that auto mode uses.
+fn bot(world: &World) -> Bot { Bot::take_over(world).expect("a plant to take over") }
 
 /// Puts pictures in order and passes them on.
 struct Lab {
@@ -168,6 +169,25 @@ struct Film {
 #[derive(Component)]
 struct Caption;
 
+/// Rings the Auto button around the moment that it goes on, and presses it.
+fn press_auto(film: Res<Film>, auto: Res<Auto>, buttons: Query<(Entity, &Action)>, mut actions: MessageWriter<Action>, mut pressed: Local<bool>, mut commands: Commands) {
+    if film.settling > 0 { return }
+    // A film of a later shot begins with it on.
+    let late = film.from > 0 || film.at > 0;
+    if !*pressed && !auto.on && (late || film.clock >= AUTO_AT) {
+        *pressed = true;
+        actions.write(Action::Auto);
+    }
+    let ringed = !late && (AUTO_AT - 1.5..AUTO_AT + 2.0).contains(&film.clock);
+    for (button, _) in buttons.iter().filter(|(_, action)| **action == Action::Auto) {
+        if ringed {
+            commands.entity(button).insert(Outline::new(px(3), px(3), Color::srgb(1.0, 0.85, 0.3)));
+        } else {
+            commands.entity(button).remove::<Outline>();
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let option = |name: &str| args.iter().find_map(|a| a.strip_prefix(&format!("{name}=")).map(str::to_string));
@@ -191,11 +211,11 @@ fn main() {
     let (seed, mut world, story) = (first..first + 20).find_map(|seed| {
         println!("rehearsing world {seed}");
         let world = World::new_game(seed, kind, size, |_| true)?;
-        rehearse(&world, kind).map(|story| (seed, world, story))
+        rehearse(&world).map(|story| (seed, world, story))
     }).expect("one of 20 games is won");
     println!("world {seed}: won on day {}, {story:?}", story.won / DAY);
 
-    let (mut shots, mut bot, mut hour) = (shots(&story), bot(&world, kind), 0);
+    let (mut shots, mut bot, mut hour) = (shots(&story), bot(&world), 0);
     if let Some(only) = option("only") {
         let only: usize = only.parse().expect("only is a number");
         while hour < only.checked_sub(1).map_or(0, |before| shots[before].until) {
@@ -237,7 +257,7 @@ fn main() {
         })
         .insert_resource(Game { outcome: Outcome::Playing, world, seed, revision: 0 })
         .add_systems(Startup, caption)
-        .add_systems(PreUpdate, conduct)
+        .add_systems(PreUpdate, (conduct, press_auto).chain())
         .add_systems(PostUpdate, aim_cameras.before(bevy::camera::CameraUpdateSystems));
     app.world_mut().resource_mut::<NextState<Screen>>().set(Screen::Playing);
     app.run();

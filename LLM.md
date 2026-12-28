@@ -142,3 +142,5 @@ After any change to `sim/` or species traits, run `evolve` and then `contest`.
   plant: that took birch from 33 to 40 wins of 40, and changed nothing for oak and pine. On 20 other small worlds each, over
   150 days, auto from the seed won 16 (oak), 18 (pine) and 18 (birch). Taking over a randomly grown plant after 1, 10 or
   20 days, it won 144 of 180. The oaks that didn't win were still alive.
+- 2026-12-28: On the owner's request for a new video, `film` plays in auto mode: it presses the Auto switch on camera, with a
+  ring around it, and the same player as in the game makes every move. The birch of world 6 wins on day 67.
