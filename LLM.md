@@ -128,3 +128,5 @@ After any change to `sim/` or species traits, run `evolve` and then `contest`.
 - 2026-12-28: On the owner's feedback, the soil at the cut is see-through, with 3 more layers 1.5 m apart behind it
   (`LAYERS` in `under.rs`; one mesh holds the see-through ones, drawn from back to front). `xray.wesl` draws hidden roots:
   the player's always in blue, everyone else's in pink for 1.7 of every 5 seconds, within about 10 m of the view.
+- 2026-12-28: Underground, the panel about an inspected tree leaves out its crown and height, because the long version pushed
+  the soil's colour key off the screen. 65 frames per second underground and 76 to 90 above on the owner's PC.

@@ -81,6 +81,7 @@ fn scene(name: &str) -> Option<Scene> {
         "play" => game(1, 45, true, &[skip, Hours(4), Wait(10)]),
         "inspect" => game(1, 45, false, &[skip, Act(Action::FindTeacher), Wait(14)]),
         "oak" => game(0, 40, false, &[skip, Act(Action::FindTeacher), Act(Action::Underground), Wait(14)]),
+        "worst" => game(0, 9, false, &[skip, Act(Action::FindTeacher), Act(Action::Underground), Wait(14)]),
         "other" => game(1, 45, true, &[skip, Change(|g, v| v.inspected = g.world.plants.iter().position(|p| p.is_alive() && p.species != 1).map(|i| i as u32)), Wait(14)]),
         "water" => game(1, 45, false, &[skip, Act(Action::FindTeacher), Act(Action::Show(Overlay::Water)), Wait(10)]),
         "soil" => game(1, 45, false, &[skip, Act(Action::Show(Overlay::Soil)), Wait(10)]),

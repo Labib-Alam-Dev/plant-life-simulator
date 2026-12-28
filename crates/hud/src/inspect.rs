@@ -89,7 +89,8 @@ fn details(about: &mut ChildSpawnerCommands, pictures: [Handle<Image>; 2]) {
             });
         }
     });
-    about.spawn(live_text(|f| other(f, |o| words::crown_habit(&o.shape)), SMALL, TEXT));
+    // Underground only the roots matter, and the soil's colour key needs the room.
+    about.spawn((live_text(|f| other(f, |o| words::crown_habit(&o.shape)), SMALL, TEXT), ShowIf(|f| !f.underground)));
     about.spawn(live_text(|f| other(f, |o| words::root_habit(&o.shape)), SMALL, TEXT));
     about.spawn((column(3.0), ShowIf(|f| f.other.as_ref().is_some_and(|o| o.same_kind)), Pickable::IGNORE)).with_children(|versus| {
         versus.spawn(bold("Compared with yours", BODY, TEXT));
@@ -112,7 +113,9 @@ fn hours_lived(f: &Facts, o: &Other) -> u32 {
 }
 
 fn differences(f: &Facts) -> Vec<Difference> {
-    f.other.as_ref().filter(|o| o.same_kind).map(|o| words::compare(&f.shape, &o.shape)).unwrap_or_default()
+    let mut all = f.other.as_ref().filter(|o| o.same_kind).map(|o| words::compare(&f.shape, &o.shape)).unwrap_or_default();
+    if f.underground { all.retain(|d| d.aspect != words::Aspect::Height) }
+    all
 }
 
 fn has_line(f: &Facts, i: usize) -> bool {
