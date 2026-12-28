@@ -82,6 +82,8 @@ fn scene(name: &str) -> Option<Scene> {
         "inspect" => game(1, 45, false, &[skip, Act(Action::FindTeacher), Wait(14)]),
         "oak" => game(0, 40, false, &[skip, Act(Action::FindTeacher), Act(Action::Underground), Wait(14)]),
         "worst" => game(0, 9, false, &[skip, Act(Action::FindTeacher), Act(Action::Underground), Wait(14)]),
+        // A plant that is watched from its seed on.
+        "raised" => game(0, 0, true, &[skip, Hours(20), Wait(14), Change(|g, _| raise(g, 12)), Wait(16)]),
         "other" => game(1, 45, true, &[skip, Change(|g, v| v.inspected = g.world.plants.iter().position(|p| p.is_alive() && p.species != 1).map(|i| i as u32)), Wait(14)]),
         "water" => game(1, 45, false, &[skip, Act(Action::FindTeacher), Act(Action::Show(Overlay::Water)), Wait(10)]),
         "soil" => game(1, 45, false, &[skip, Act(Action::Show(Overlay::Soil)), Wait(10)]),
@@ -120,6 +122,15 @@ fn scene(name: &str) -> Option<Scene> {
             PointAtTree, Press, Release, Report, Tap(KeyCode::KeyV), Report, Tap(KeyCode::KeyM), Tap(KeyCode::Escape), Report, Tap(KeyCode::Escape), Report]),
         _ => None,
     }
+}
+
+fn raise(game: &mut Game, days: u32) {
+    let mut bot = Bot::new(species()[game.world.player().unwrap().species as usize].genes, 5);
+    for _ in 0..days * DAY {
+        game.world.tick();
+        bot.play(&mut game.world);
+    }
+    game.revision += 1;
 }
 
 fn low_shoot(world: &World) -> Option<usize> {

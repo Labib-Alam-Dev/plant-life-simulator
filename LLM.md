@@ -71,6 +71,7 @@ later, and `git init` needs `--object-format=sha256` before fetching from it.
 - `cargo run --release -p world --example pace` measures the days, and real time, to a first leaf, maturity and a win
 - `cargo run --release -p world --example evolve` searches for better genes and rewrites `data/species.toml`
 - `cargo run --release -p plant-life-simulator --example tour` measures the frame rate in several views
+- `cargo run --release -p hud --example film -- game.mp4` films a whole winning game, played by a computer player. It needs ffmpeg
 - `cargo run -p scene --example shot` and `-p hud --example shot` make pictures without a window
 
 After any change to `sim/` or species traits, run `evolve` and then `contest`.
@@ -130,3 +131,6 @@ After any change to `sim/` or species traits, run `evolve` and then `contest`.
   the player's always in blue, everyone else's in pink for 1.7 of every 5 seconds, within about 10 m of the view.
 - 2026-12-28: Underground, the panel about an inspected tree leaves out its crown and height, because the long version pushed
   the soil's colour key off the screen. 65 frames per second underground and 76 to 90 above on the owner's PC.
+- 2026-12-28: A plant grown from its seed never showed its leaves: an entity that lost its mesh while the plant had no
+  leaves was not drawn when it got one again. It now hides instead (`forest.rs`). Added the `film` recorder, for the
+  owner's request to see the game won. `session::Conducted` stops time so that the recorder can move the world itself.

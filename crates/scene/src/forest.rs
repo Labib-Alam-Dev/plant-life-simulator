@@ -163,9 +163,10 @@ fn collect(mut forest: ResMut<Forest>, mut meshes: ResMut<Assets<Mesh>>, mut com
         left -= 1;
         let mut show = |(entity, handle): &(Entity, Handle<Mesh>), surface: Surface| {
             let triangles = surface.triangles();
-            // An empty mesh can't be drawn, so its entity just loses it.
+            // An empty mesh can't be drawn, so its entity hides. It keeps its old mesh, because one that loses its mesh
+            // is not drawn when it gets it back: a seed that opened would never show its leaves.
             if surface.is_empty() {
-                commands.entity(*entity).remove::<Mesh3d>();
+                commands.entity(*entity).insert(Visibility::Hidden);
             } else {
                 meshes.insert(handle.id(), surface.mesh()).expect("the handle was reserved for this mesh");
                 commands.entity(*entity).insert((Mesh3d(handle.clone()), Visibility::Inherited));
@@ -178,11 +179,7 @@ fn collect(mut forest: ResMut<Forest>, mut meshes: ResMut<Assets<Mesh>>, mut com
         }
         if let Some(roots) = made.roots {
             slot.below.triangles = show(&slot.roots, roots);
-            if slot.below.triangles > 0 {
-                commands.entity(slot.xray).insert(Mesh3d(slot.roots.1.clone()));
-            } else {
-                commands.entity(slot.xray).remove::<Mesh3d>();
-            }
+            if slot.below.triangles > 0 { commands.entity(slot.xray).insert(Mesh3d(slot.roots.1.clone())); }
             slot.below.print = below;
         }
     }
@@ -356,11 +353,11 @@ fn pose(
         let species = slot.species as usize;
         paint(slot.wood.0, if plant.stage == stage::DEAD { &palette.deadwood } else { &palette.bark[species] }, None);
         let roots = if mine { &palette.own_roots } else { &palette.roots };
-        paint(slot.roots.0, roots, Some(view.underground && !hidden && slot.below.print.is_some()));
+        paint(slot.roots.0, roots, Some(view.underground && !hidden && slot.below.triangles > 0));
         if let Ok((mut old, mut shown)) = xrays.get_mut(slot.xray) {
             let look = if mine { &palette.own_xray } else if hidden { &palette.dug_xray } else { &palette.xray };
             if old.0 != *look { old.0 = look.clone() }
-            let show = cut.open && slot.below.print.is_some() && plant.is_alive() && (mine || cut.is_flashing());
+            let show = cut.open && slot.below.triangles > 0 && plant.is_alive() && (mine || cut.is_flashing());
             shown.set_if_neq(if show { Visibility::Inherited } else { Visibility::Hidden });
         }
     }

@@ -24,6 +24,7 @@ use bevy::prelude::*;
 
 pub use actions::Action;
 pub use pages::Page;
+pub use style::BOLD;
 
 pub struct HudPlugin;
 

@@ -45,6 +45,10 @@ impl Default for Clock {
     }
 }
 
+/// While this exists, time stands still on its own and something else moves the world on, such as the film recorder.
+#[derive(Resource)]
+pub struct Conducted;
+
 /// What the underground view colours the soil by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Overlay {
@@ -136,7 +140,7 @@ impl Plugin for SessionPlugin {
             .add_message::<Notice>()
             .add_systems(PreUpdate, commands)
             .add_systems(Update, finish_growing.run_if(in_state(Screen::Growing)))
-            .add_systems(Update, advance.run_if(resource_exists::<Game>));
+            .add_systems(Update, advance.run_if(resource_exists::<Game>.and_then(not(resource_exists::<Conducted>))));
     }
 }
 
