@@ -47,14 +47,23 @@ pub fn node_line(forks: u32, level: u32, is_root: bool) -> String {
     }
 }
 
+/// What to do while choosing points for new growth.
+pub fn aim_line(split: bool, chosen: usize, most: usize) -> String {
+    match (split, chosen) {
+        (false, _) => "Click a glowing point to grow there.".into(),
+        (true, 0) => format!("Click up to {most} glowing points, one for each new end."),
+        _ => format!("{chosen} of {most} chosen. Click another, or grow now."),
+    }
+}
+
 /// Why a move can't be made.
 pub fn refusal(why: Refusal, is_root: bool) -> String {
     match why {
         Refusal::NotYours => "Only nodes of your own living plant can grow".into(),
         Refusal::Growing => "It is still growing".into(),
         Refusal::Full => "No free fork. Upgrade it first".into(),
-        Refusal::Blocked if is_root => "Rock or the surface is in the way. Try another angle".into(),
-        Refusal::Blocked => "The ground or a boulder is in the way. Try another angle".into(),
+        Refusal::Blocked if is_root => "Rock or the surface is in the way".into(),
+        Refusal::Blocked => "The ground or a boulder is in the way".into(),
         Refusal::MostLevel => "As good as it gets".into(),
         Refusal::TooPoor(k) => format!("Not enough {} yet", CURRENCIES[k].name.to_lowercase()),
         Refusal::WorldFull => "The forest is too full for more".into(),

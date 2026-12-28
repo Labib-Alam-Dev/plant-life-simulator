@@ -26,7 +26,7 @@ use bevy::prelude::*;
 pub use camera::{CameraFocus, FARTHEST, NEAREST, PointerOnPanel, SceneCamera};
 pub use cover::Cover;
 pub use forest::Forest;
-pub use pick::{PickFilter, grid_cell, ground_point, nearest_joint, nearest_node};
+pub use pick::{PickFilter, grid_cell, ground_point, nearest_cell, nearest_joint, nearest_node};
 pub use under::Cut;
 
 /// The order of drawing work within a frame.

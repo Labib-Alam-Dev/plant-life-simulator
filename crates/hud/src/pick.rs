@@ -1,12 +1,11 @@
 //! Clicking on plants: picking nodes of your own and buying growth for them, and inspecting others.
 
-use bevy::{picking::hover::{HoverMap, Hovered}, picking::PickingSystems, prelude::*, window::PrimaryWindow};
-use session::{Game, Notice, Screen, View};
-use world::{Move, NONE, World, part};
+use bevy::{picking::hover::HoverMap, picking::PickingSystems, prelude::*, window::PrimaryWindow};
+use session::{Aim, Game, Notice, Screen, View};
+use world::{Move, NONE, Refusal, World, part};
 
 use crate::{
     actions::{Acting, Action},
-    growth,
     link::{self, CameraFocus, Cut, PointerOnPanel, SceneCamera},
     pages::Pages,
     shape, words,
@@ -15,19 +14,12 @@ use crate::{
 /// Cuts that take more than this share of the leaves or roots ask first.
 const LARGE_CUT: f32 = 0.15;
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct Picking {
     /// A large cut waits for a yes.
     pub confirm: bool,
-    /// Where new growth goes: away from the node's direction and around it, in radians.
-    pub angle: f32,
-    pub turn: f32,
-}
-
-impl Default for Picking {
-    fn default() -> Self {
-        Self { confirm: false, angle: 40f32.to_radians(), turn: 0.0 }
-    }
+    /// The picked node is the start of new growth, and the pick goes along with it to its end.
+    following: bool,
 }
 
 pub struct PickPlugin;
@@ -37,7 +29,7 @@ impl Plugin for PickPlugin {
         let playing = in_state(Screen::Playing).and_then(resource_exists::<Game>);
         app.init_resource::<Picking>()
             .add_systems(PreUpdate, watch_pointer.after(PickingSystems::Hover))
-            .add_systems(Update, (click, act, plan, point_at_ground).chain().after(Acting).before(crate::facts::gather).run_if(playing));
+            .add_systems(Update, (click, act, follow_growth, aim, point_at_ground).chain().after(Acting).before(crate::facts::gather).run_if(playing));
     }
 }
 
@@ -55,13 +47,31 @@ fn click(
     game: Res<Game>,
     mut view: ResMut<View>,
     mut picking: ResMut<Picking>,
+    mut actions: MessageWriter<Action>,
 ) {
     if !mouse.just_pressed(MouseButton::Left) || on_panel.0 || pages.is_open() { return }
     let (camera, transform) = *eye;
     let Some(ray) = window.cursor_position().and_then(|at| camera.viewport_to_world(transform, at).ok()) else { return };
 
-    picking.confirm = false;
+    (picking.confirm, picking.following) = (false, false);
     let world = &game.world;
+    if let Some(aim) = &mut view.aim {
+        if let Some(cell) = link::nearest_cell(&game, ray, aim.points.iter().map(|p| p.0)) {
+            match aim.chosen.iter().position(|&c| c == cell) {
+                Some(again) => { aim.chosen.remove(again); }
+                None => aim.chosen.push(cell),
+            }
+            aim.version += 1;
+            let most = if aim.split { view.picked.map_or(0, |node| world.free_forks(node) as usize) } else { 1 };
+            if view.aim.as_ref().is_some_and(|aim| aim.chosen.len() >= most) { actions.write(Action::Grow); }
+            return;
+        }
+        // A click beside the points changes nothing, unless it is on another node of the plant.
+        match link::piece_at(&game, ray, view.underground) {
+            Some(node) if world.nodes[node].plant == world.env.player && view.picked != Some(node) => view.aim = None,
+            _ => return,
+        }
+    }
     match link::piece_at(&game, ray, view.underground) {
         Some(node) if world.nodes[node].plant == world.env.player => view.picked = Some(node),
         Some(node) => {
@@ -72,16 +82,37 @@ fn click(
     }
 }
 
-/// Shows in the scene where the next move would grow: the one whose button is under the mouse, or else the likeliest.
-fn plan(game: Res<Game>, picking: Res<Picking>, buttons: Query<(&Action, &Hovered)>, mut view: ResMut<View>) {
-    let (angle, turn) = (picking.angle, picking.turn);
-    let over = buttons.iter().find(|(action, hovered)| hovered.get() && matches!(action, Action::Extend | Action::Split)).map(|(action, _)| *action);
-    let now = view.picked.filter(|&node| node < game.world.live_nodes().len()).and_then(|node| match (over, game.world.free_forks(node)) {
-        (_, 0) => None,
-        (Some(Action::Extend), _) | (None, 1) => Some(Move::Extend { angle, turn }),
-        _ => Some(Move::Split { angle, turn }),
-    });
-    if view.plan != now { view.plan = now }
+/// Keeps the points that can be chosen up to date, and shows the way to the chosen ones and the one under the mouse.
+fn aim(
+    on_panel: Res<PointerOnPanel>,
+    pages: Res<Pages>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    eye: Single<(&Camera, &GlobalTransform), With<SceneCamera>>,
+    game: Res<Game>,
+    mut view: ResMut<View>,
+) {
+    let world = &game.world;
+    let node = view.picked.filter(|&node| node < world.live_nodes().len() && world.free_forks(node) > 0);
+    let (Some(node), Some(mut now)) = (node, view.aim.clone()) else {
+        if view.aim.is_some() || view.plan.is_some() { (view.aim, view.plan) = (None, None) }
+        return;
+    };
+    let near = world.reachable(node);
+    now.chosen.retain(|cell| near.contains(cell));
+    let have = world.player().map(|p| p.stores()).unwrap_or_default();
+    let most = if now.split { world.free_forks(node) as usize } else { 1 };
+    let with = |chosen: &[usize], cell: usize| Move::reach(chosen.iter().copied().filter(|&c| c != cell).take(most - 1).chain([cell]));
+    now.points = near.iter().map(|&cell| (cell, have.lacks(world.cost(node, with(&now.chosen, cell))).is_none())).collect();
+    let (camera, transform) = *eye;
+    let ray = window.cursor_position().filter(|_| !on_panel.0 && !pages.is_open()).and_then(|at| camera.viewport_to_world(transform, at).ok());
+    now.over = ray.and_then(|ray| link::nearest_cell(&game, ray, near.into_iter()));
+    if view.aim.as_ref().is_some_and(|old| old.points != now.points || old.chosen != now.chosen) { now.version += 1 }
+    let plan = match now.over {
+        Some(cell) => Some(with(&now.chosen, cell)),
+        None => (!now.chosen.is_empty()).then(|| Move::reach(now.chosen.iter().copied())),
+    };
+    if view.plan != plan { view.plan = plan }
+    if view.aim.as_ref() != Some(&now) { view.aim = Some(now) }
 }
 
 fn point_at_ground(
@@ -96,6 +127,12 @@ fn point_at_ground(
 ) {
     let busy = on_panel.0 || pages.is_open() || !view.underground || mouse.any_pressed([MouseButton::Right, MouseButton::Middle]);
     let (camera, transform) = *eye;
+    if let Some(aim) = &view.aim {
+        // The box tells about the point that would be chosen.
+        let now = aim.over.filter(|_| view.underground && !busy);
+        if view.pointed != now { view.pointed = now }
+        return;
+    }
     let now = cut.filter(|_| !busy).and_then(|cut| {
         let ray = window.cursor_position().and_then(|at| camera.viewport_to_world(transform, at).ok())?;
         link::grid_cell(&game, &cut, ray)
@@ -123,30 +160,52 @@ fn act(
 ) {
     for action in actions.read() {
         match *action {
-            Action::Extend | Action::Split | Action::Upgrade => match view.picked {
+            Action::Extend | Action::Split => match view.picked {
                 None => { notices.write(Notice("Click a node of your plant first".into())); }
                 Some(node) => {
-                    let (angle, turn) = (picking.angle, picking.turn);
-                    let what = match action {
-                        Action::Extend => Move::Extend { angle, turn },
-                        Action::Split => Move::Split { angle, turn },
-                        _ => Move::Upgrade,
-                    };
-                    let old = game.world.env.node_count as usize;
-                    let is_root = game.world.nodes[node].kind == part::ROOT;
-                    match game.world.order(node, what) {
-                        Ok(()) => {
-                            // The scene redraws plants when this changes, and the game may be paused.
-                            game.revision += 1;
-                            if matches!(what, Move::Extend { .. }) { view.picked = Some(old) }
-                        }
+                    let n = game.world.nodes[node];
+                    let is_root = n.kind == part::ROOT;
+                    let split = *action == Action::Split;
+                    if split && game.world.free_forks(node) == 1 && game.world.arms_of(node) == 0 {
+                        notices.write(Notice(words::refusal(Refusal::Full, is_root)));
+                        continue;
+                    }
+                    // The nearest point tells whether anything can grow here at all.
+                    let nearest = game.world.reachable(node).into_iter().take(1);
+                    match game.world.check(node, Move::reach(nearest)) {
                         Err(why) => { notices.write(Notice(words::refusal(why, is_root))); }
+                        Ok(_) => {
+                            view.aim = Some(Aim { split, ..default() });
+                            if is_root { view.underground = true }
+                            let near = camera.to_distance.min(6.0);
+                            camera.fly_to(Vec3::new(n.x, n.y, n.z), near);
+                        }
                     }
                 }
             },
-            Action::Lean(steps) => picking.angle = (picking.angle + steps as f32 * 10f32.to_radians()).clamp(0.0, growth::WIDEST),
-            Action::Turn(steps) => picking.turn = (picking.turn + steps as f32 * 15f32.to_radians()).rem_euclid(std::f32::consts::TAU),
+            Action::Upgrade => match view.picked {
+                None => { notices.write(Notice("Click a node of your plant first".into())); }
+                Some(node) => buy(&mut game, node, Move::Upgrade, &mut notices),
+            },
+            Action::Grow => if let Some((aim, node)) = view.aim.clone().zip(view.picked) && !aim.chosen.is_empty() {
+                let old = game.world.env.node_count as usize;
+                buy(&mut game, node, Move::reach(aim.chosen.iter().copied()), &mut notices);
+                if game.world.env.node_count as usize > old {
+                    view.aim = None;
+                    if !aim.split { (view.picked, picking.following) = (Some(old), true) }
+                } else if let Some(aim) = &mut view.aim {
+                    // It couldn't be paid for, so the last point is free to choose again.
+                    aim.chosen.pop();
+                    aim.version += 1;
+                }
+            },
+            Action::StopAiming => view.aim = None,
+            Action::Underground => {
+                // Roots can't be aimed from above.
+                if !view.underground && view.picked.is_some_and(|i| game.world.nodes[i].kind == part::ROOT) { view.aim = None }
+            }
             Action::NextEnd => {
+                (view.aim, picking.following) = (None, false);
                 view.picked = next_end(&game.world, view.picked, view.underground);
                 if let Some(n) = view.picked.map(|i| game.world.nodes[i]) {
                     let near = camera.to_distance.min(5.0);
@@ -161,6 +220,7 @@ fn act(
             Action::ConfirmCut => if let Some(node) = view.picked { cut(&mut game, &mut view, &mut picking, node, &mut notices) },
             Action::KeepPiece => picking.confirm = false,
             Action::Unpick => {
+                view.aim = None;
                 view.picked = None;
                 picking.confirm = false;
             }
@@ -181,10 +241,32 @@ fn act(
     }
 }
 
+/// New growth comes piece by piece. This keeps its last piece picked, so that the player can go on from its end.
+fn follow_growth(game: Res<Game>, mut picking: ResMut<Picking>, mut view: ResMut<View>) {
+    if !picking.following { return }
+    let nodes = game.world.live_nodes();
+    let Some(mut at) = view.picked.filter(|&i| i < nodes.len()) else {
+        picking.following = false;
+        return;
+    };
+    while let Some(next) = (at + 1..nodes.len()).find(|&i| nodes[i].parent as usize == at && nodes[i].kind != part::REMOVED) { at = next }
+    if view.picked != Some(at) { view.picked = Some(at) }
+    if nodes[at].saved < 1.0 { picking.following = false }
+}
+
+fn buy(game: &mut Game, node: usize, what: Move, notices: &mut MessageWriter<Notice>) {
+    let is_root = game.world.nodes[node].kind == part::ROOT;
+    match game.world.order(node, what) {
+        // The scene redraws plants when this changes, and the game may be paused.
+        Ok(()) => game.revision += 1,
+        Err(why) => { notices.write(Notice(words::refusal(why, is_root))); }
+    }
+}
+
 fn cut(game: &mut Game, view: &mut View, picking: &mut Picking, node: usize, notices: &mut MessageWriter<Notice>) {
     picking.confirm = false;
     if game.world.prune(node) {
-        view.picked = None;
+        (view.picked, view.aim) = (None, None);
         // The scene redraws plants when this changes, and the game may be paused.
         game.revision += 1;
         notices.write(Notice("Cut off".into()));

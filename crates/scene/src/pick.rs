@@ -96,6 +96,20 @@ pub fn nearest_joint(game: &Game, ray: Ray3d, roots: bool) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+/// The one of these cells whose middle a ray passes closest to.
+pub fn nearest_cell(game: &Game, ray: Ray3d, cells: impl Iterator<Item = usize>) -> Option<usize> {
+    cells
+        .filter_map(|cell| {
+            let to = Vec3::from_array(game.world.middle(cell)) - ray.origin;
+            let far = to.dot(*ray.direction);
+            let gap = (to - *ray.direction * far).length();
+            // Of two that are about as close to the pointer, the front one is meant.
+            (far > 0.0 && gap < 0.07 + far * 0.012).then_some((cell, gap / far + far * 0.0004))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(cell, _)| cell)
+}
+
 /// Smallest distance between a ray and a segment, and how far along the ray it is.
 fn ray_to_segment(ray: Ray3d, from: Vec3, to: Vec3) -> (f32, f32) {
     let (d, e) = (*ray.direction, to - from);

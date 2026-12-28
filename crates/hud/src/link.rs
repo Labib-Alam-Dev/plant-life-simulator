@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 use session::{Game, Overlay};
 
-pub use scene::{CameraFocus, Cut, PointerOnPanel, SceneCamera, grid_cell};
+pub use scene::{CameraFocus, Cut, PointerOnPanel, SceneCamera, grid_cell, nearest_cell};
 use scene::{PickFilter, nearest_joint, nearest_node};
 
 /// The piece under a ray that the player most likely means. Their own plant wins over what stands around it.

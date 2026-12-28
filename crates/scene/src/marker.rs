@@ -5,8 +5,8 @@ use std::f32::consts::TAU;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
-use session::{Game, View};
-use world::{Move, NONE, part};
+use session::{Aim, Game, View};
+use world::{Move, NONE, part, soil};
 
 use crate::ambience::SharedBuffer;
 use crate::camera::CameraFocus;
@@ -30,6 +30,8 @@ enum Kind {
     /// Where a move would grow that can be made now, and one that can't.
     Plan,
     Refused,
+    /// Points of the grid that new growth can go to.
+    Reach,
     /// The point of the grid under the mouse.
     Point,
 }
@@ -58,6 +60,7 @@ fn spawn(shared: Res<SharedBuffer>, meshes: ResMut<Assets<Mesh>>, mut materials:
         (Kind::Nodes, vec3(1.0, 0.78, 0.30), 0.9, 1.0),
         (Kind::Plan, YES, 1.2, 1.0),
         (Kind::Refused, NO, 1.1, 1.0),
+        (Kind::Reach, Vec3::ONE, 1.7, 0.6),
         (Kind::Point, vec3(0.9, 0.95, 1.0), 0.9, 1.0),
     ] {
         commands.spawn((
@@ -111,15 +114,28 @@ fn update(
                 Kind::Plan | Kind::Refused => {
                     let (node, what) = (view.picked?, view.plan?);
                     if sim.check(node, what).is_ok() != (marker.kind == Kind::Plan) { return None }
-                    let (Move::Extend { angle, turn } | Move::Split { angle, turn }) = what else { return None };
-                    let split = matches!(what, Move::Split { .. }) as u8 as f32;
-                    Some([node as f32, split, angle, turn, focus.distance.round(), sim.nodes[node].level as f32, game.revision as f32, 0.0])
+                    let to = match what {
+                        Move::Extend { angle, turn } => [0.0, angle, turn],
+                        Move::Split { angle, turn } => [1.0, angle, turn],
+                        Move::Reach { .. } => {
+                            let aim = view.aim.as_ref()?;
+                            [2.0, aim.version as f32, aim.over.map_or(-1.0, |cell| cell as f32)]
+                        }
+                        Move::Upgrade => return None,
+                    };
+                    Some([node as f32, to[0], to[1], to[2], focus.distance.round(), sim.nodes[node].level as f32, game.revision as f32, 0.0])
+                }
+                Kind::Reach => {
+                    let aim = view.aim.as_ref()?;
+                    Some([aim.version as f32, view.picked? as f32, focus.distance.round(), stage.land_id as f32, 0.0, 0.0, 0.0, 0.0])
                 }
                 Kind::Point => {
-                    let i = view.pointed?;
-                    let (nx, nz) = (sim.env.nx as usize, sim.env.nz as usize);
-                    let at = vec3((i % nx) as f32 + 0.5, (i / nx / nz) as f32 + 0.5, (i / nx % nz) as f32 + 0.5) * sim.env.cell;
-                    Some([at.x, at.y, at.z, 0.0, 0.0, 0.0, 0.0, 0.0])
+                    let (i, size) = match &view.aim {
+                        Some(aim) => (aim.over?, 0.14 * (focus.distance / 6.0).clamp(0.5, 2.5)),
+                        None => (view.pointed?, 0.27),
+                    };
+                    let [x, y, z] = sim.middle(i);
+                    Some([x, y, z, size, 0.0, 0.0, 0.0, 0.0])
                 }
             }
         });
@@ -136,19 +152,19 @@ fn update(
                 let mut out = Surface::default();
                 if let (Some(node), Some(what)) = (view.picked, view.plan) {
                     let n = game.world.nodes[node];
-                    let size = (focus.distance * 0.0035).clamp(0.003, 0.05);
-                    for dir in game.world.arms(node, what) {
+                    let size = (focus.distance * 0.0055).clamp(0.007, 0.06);
+                    for route in game.world.routes(node, what) {
                         // An arm with no room is still shown, as far as it would go.
-                        let run = game.world.run(node, dir);
-                        let to = run.last().map_or_else(|| vec3(n.x, n.y, n.z) + Vec3::from_array(dir) * 0.3, |&at| Vec3::from_array(at));
+                        let to = route.ends.last().map_or_else(|| vec3(n.x, n.y, n.z) + Vec3::from_array(route.dir) * 0.3, |&at| Vec3::from_array(at));
                         trail(&mut out, vec3(n.x, n.y, n.z), to, size);
                     }
                 }
                 out
             }
+            Kind::Reach => view.aim.as_ref().map(|aim| reach(&game.world, aim, focus.distance)).unwrap_or_default(),
             Kind::Point => {
                 let mut out = Surface::default();
-                bead(&mut out, vec3(plan[0], plan[1], plan[2]), Vec3::Y, Vec2::splat(0.27), 16, Vec3::ONE, [0.0; 2]);
+                bead(&mut out, vec3(plan[0], plan[1], plan[2]), Vec3::Y, Vec2::splat(plan[3]), 16, Vec3::ONE, [0.0; 2]);
                 out
             }
         };
@@ -210,10 +226,34 @@ fn trail(out: &mut Surface, from: Vec3, to: Vec3, size: f32) {
     let count = ((long / (size * 9.0)) as usize).clamp(3, 40);
     for k in 1..count {
         let t = k as f32 / count as f32;
-        bead(out, from.lerp(to, t), Vec3::Y, Vec2::splat(size * (0.5 + 0.4 * t)), 6, Vec3::splat(0.35 + 0.45 * t), [0.0; 2]);
+        bead(out, from.lerp(to, t), Vec3::Y, Vec2::splat(size * (0.8 + 0.4 * t)), 6, Vec3::splat(0.75 + 0.25 * t), [0.0; 2]);
     }
     bead(out, to, Vec3::Y, Vec2::splat(size * 3.0), 12, Vec3::ONE, [0.0; 2]);
     bead(out, to, Vec3::Y, Vec2::splat(size * 1.5), 12, Vec3::ONE, [0.0; 2]);
+}
+
+/// A bead on every point that can be chosen, in the colour of what a root would find there. Points that cost too much
+/// are small and red.
+fn reach(sim: &world::World, aim: &Aim, distance: f32) -> Surface {
+    let mut out = Surface::default();
+    for &(cell, affordable) in &aim.points {
+        let (colour, size) = if aim.chosen.contains(&cell) {
+            (Vec3::ONE, 0.12)
+        } else if !affordable {
+            (vec3(0.75, 0.10, 0.06), 0.028)
+        } else {
+            match sim.kind[cell] {
+                soil::NITRATE => (vec3(0.80, 1.0, 0.22), 0.085),
+                soil::PHOSPHATE => (vec3(1.0, 0.42, 0.08), 0.085),
+                soil::POTASH => (vec3(1.0, 0.36, 0.75), 0.085),
+                soil::WATER => (vec3(0.15, 0.60, 1.0), 0.085),
+                _ => (vec3(0.45, 1.0, 0.45), 0.05),
+            }
+        };
+        let size = size * (distance / 6.0).clamp(0.6, 2.5);
+        bead(&mut out, Vec3::from_array(sim.middle(cell)), Vec3::Y, Vec2::splat(size), 8, colour, [0.0; 2]);
+    }
+    out
 }
 
 /// A bead on every node of the player's plant, larger and paler with each upgrade.

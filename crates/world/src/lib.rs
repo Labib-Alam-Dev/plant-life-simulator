@@ -7,7 +7,7 @@ mod species;
 pub mod trial;
 mod types;
 
-pub use player::{Amounts, Move, Refusal, MOST_LEVEL};
+pub use player::{Amounts, MOST_ARMS, MOST_LEVEL, Move, Refusal, Route};
 pub use sim::check as check_simulation;
 pub use species::{Habitat, SpeciesInfo, species};
 pub use types::*;

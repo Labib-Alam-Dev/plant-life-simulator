@@ -56,6 +56,21 @@ pub enum Overlay {
     Potassium,
 }
 
+/// Choosing points of the grid for the picked node to grow to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Aim {
+    /// One point for every free fork, instead of just one.
+    pub split: bool,
+    /// Every cell that can be chosen, and whether there is enough to pay for it.
+    pub points: Vec<(usize, bool)>,
+    /// Cells chosen so far.
+    pub chosen: Vec<usize>,
+    /// The cell under the mouse.
+    pub over: Option<usize>,
+    /// Goes up whenever the points or the choice change.
+    pub version: u32,
+}
+
 /// How the player is looking at the world.
 #[derive(Resource, Default)]
 pub struct View {
@@ -68,6 +83,8 @@ pub struct View {
     pub picked: Option<usize>,
     /// The move that is about to be made with it. The scene shows where it would grow.
     pub plan: Option<Move>,
+    /// The player is choosing the points that new growth goes to.
+    pub aim: Option<Aim>,
     /// The point of the grid that the mouse is over, as an index into the world's cells.
     pub pointed: Option<usize>,
 }

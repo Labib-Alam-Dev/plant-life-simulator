@@ -4,6 +4,8 @@ use crate::{Node, NONE, Plant, World, part, soil, stage};
 
 /// Most upgrades a node can have.
 pub const MOST_LEVEL: u32 = 3;
+/// Most runs that can start at one node.
+pub const MOST_ARMS: usize = MOST_LEVEL as usize + 1;
 /// Pieces in one run of growth. The first comes at once and the others an hour apart.
 pub const RUN: u32 = 3;
 /// Carbon that goes into each unit of sunlight spent on building. The same as `CARBON_SHARE` in `sim/grow.blood`.
@@ -41,7 +43,28 @@ pub enum Move {
     Extend { angle: f32, turn: f32 },
     /// Grow a run into every free fork, spread evenly around.
     Split { angle: f32, turn: f32 },
+    /// Grow one run to each of these points of the grid, given as cells. `NONE` fills the rest.
+    Reach { points: [u32; MOST_ARMS] },
     Upgrade,
+}
+
+impl Move {
+    /// Growth to some points of the grid. Those past the most that a node can carry are left out.
+    pub fn reach(cells: impl IntoIterator<Item = usize>) -> Self {
+        let mut points = [NONE; MOST_ARMS];
+        for (slot, cell) in points.iter_mut().zip(cells) { *slot = cell as u32 }
+        Self::Reach { points }
+    }
+}
+
+/// One run of growth: its direction, the length of each piece, and where they end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Route {
+    pub dir: [f32; 3],
+    pub length: f32,
+    pub ends: Vec<[f32; 3]>,
+    /// Nothing is in its way.
+    pub clear: bool,
 }
 
 /// Why a move can't be made.
@@ -117,10 +140,10 @@ impl World {
                 let next = (n.level + 1) as f32;
                 if root { build(1.3 * next, 0.05 * next, 0.05 * next) } else { build(2.4 * next, 0.12 * next, 0.08 * next) }
             }
-            Move::Extend { .. } | Move::Split { .. } => {
+            Move::Extend { .. } | Move::Split { .. } | Move::Reach { .. } => {
                 // A run that meets something in its way costs less.
-                let pieces: usize = self.arms(node, what).iter().map(|&dir| self.run(node, dir).len()).sum();
-                let long = self.piece_length(node) * pieces.max(1) as f32;
+                let long: f32 = self.routes(node, what).iter().map(|r| r.length * r.ends.len() as f32).sum();
+                let long = if long > 0.0 { long } else { self.piece_length(node) };
                 // Roots need nothing from the ground, so a thirsty or starved plant can always look for more.
                 // A seedling's first ones are cheap, so that one bad guess about where the water is can be mended.
                 let young = 0.35 + 0.65 * (self.plants[n.plant as usize].roots as f32 / 20.0).min(1.0);
@@ -133,11 +156,72 @@ impl World {
     pub fn arms(&self, node: usize, what: Move) -> Vec<[f32; 3]> {
         let n = &self.nodes[node];
         let (angle, turn, count) = match what {
-            Move::Upgrade => return Vec::new(),
+            Move::Upgrade | Move::Reach { .. } => return Vec::new(),
             Move::Extend { angle, turn } => (angle, turn, 1),
             Move::Split { angle, turn } => (angle, turn, self.free_forks(node)),
         };
         (0..count).map(|k| lean([n.dx, n.dy, n.dz], angle, turn + k as f32 * std::f32::consts::TAU / count as f32)).collect()
+    }
+
+    /// Every run that a move would grow.
+    pub fn routes(&self, node: usize, what: Move) -> Vec<Route> {
+        let Move::Reach { points } = what else {
+            return self.arms(node, what).into_iter().map(|dir| {
+                let ends = self.run(node, dir);
+                Route { dir, length: self.piece_length(node), clear: !ends.is_empty(), ends }
+            }).collect();
+        };
+        points.iter().filter(|&&p| p != NONE).map(|&p| self.route_to(node, p as usize)).collect()
+    }
+
+    /// A straight run to the middle of a cell.
+    fn route_to(&self, node: usize, cell: usize) -> Route {
+        let n = &self.nodes[node];
+        let to = self.middle(cell);
+        let way = [to[0] - n.x, to[1] - n.y, to[2] - n.z];
+        let far = way.iter().map(|w| w * w).sum::<f32>().sqrt().max(1e-6);
+        let dir = way.map(|w| w / far);
+        let count = (far / self.piece_length(node)).ceil().max(1.0) as u32;
+        let ends: Vec<[f32; 3]> = (1..=count.min(RUN))
+            .map(|k| std::array::from_fn(|i| [n.x, n.y, n.z][i] + way[i] * k as f32 / count as f32))
+            .take_while(|&at| self.has_room(n.kind, at))
+            .collect();
+        // Growth can bend sideways and a little back, but it doesn't turn around.
+        let onwards = dir[0] * n.dx + dir[1] * n.dy + dir[2] * n.dz > -0.35;
+        Route { dir, length: far / count as f32, clear: onwards && far > 0.3 && ends.len() == count as usize, ends }
+    }
+
+    /// The middle of a cell.
+    pub fn middle(&self, cell: usize) -> [f32; 3] {
+        let (nx, nz) = (self.env.nx as usize, self.env.nz as usize);
+        [cell % nx, cell / nx / nz, cell / nx % nz].map(|i| (i as f32 + 0.5) * self.env.cell)
+    }
+
+    /// The points of the grid that one run from a node can get to, nearest first. Those that the plant already has a
+    /// piece of the same kind in are left out.
+    pub fn reachable(&self, node: usize) -> Vec<usize> {
+        let Some(&n) = self.live_nodes().get(node) else { return Vec::new() };
+        let far = self.piece_length(node) * RUN as f32;
+        let taken: Vec<usize> = self.live_nodes().iter()
+            .filter(|m| m.plant == n.plant && m.kind == n.kind && (m.x - n.x).abs().max((m.y - n.y).abs()).max((m.z - n.z).abs()) < far + self.env.cell)
+            .map(|m| self.cell(m.x, m.y, m.z))
+            .collect();
+        let steps = (far / self.env.cell).ceil() as i32;
+        let around = move || -steps..=steps;
+        let (nx, ny, nz) = (self.env.nx as i32, self.env.ny as i32, self.env.nz as i32);
+        let [x, y, z] = [n.x, n.y, n.z].map(|v| (v / self.env.cell) as i32);
+        let mut found: Vec<(f32, usize)> = around()
+            .flat_map(|dy| around().flat_map(move |dz| around().map(move |dx| (x + dx, y + dy, z + dz))))
+            .filter(|&(x, y, z)| (0..nx).contains(&x) && (0..ny).contains(&y) && (0..nz).contains(&z))
+            .map(|(x, y, z)| (x + nx * (z + nz * y)) as usize)
+            .filter(|cell| !taken.contains(cell))
+            .filter_map(|cell| {
+                let route = self.route_to(node, cell);
+                route.clear.then_some((route.length * route.ends.len() as f32, cell))
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.into_iter().map(|(_, cell)| cell).collect()
     }
 
     /// Where a run of growth would end up, piece by piece, stopping where something is in the way.
@@ -167,8 +251,11 @@ impl World {
             if n.level >= MOST_LEVEL { return Err(Refusal::MostLevel) }
         } else {
             if n.tip == 1 && n.saved >= 1.0 { return Err(Refusal::Growing) }
-            if self.free_forks(node) == 0 { return Err(Refusal::Full) }
-            if self.arms(node, what).iter().all(|&dir| self.run(node, dir).is_empty()) { return Err(Refusal::Blocked) }
+            let routes = self.routes(node, what);
+            let exact = matches!(what, Move::Reach { .. });
+            if self.free_forks(node) < if exact { routes.len().max(1) as u32 } else { 1 } { return Err(Refusal::Full) }
+            let blocked = if exact { routes.is_empty() || routes.iter().any(|r| !r.clear) } else { routes.iter().all(|r| !r.clear) };
+            if blocked { return Err(Refusal::Blocked) }
             if self.env.node_count as usize + 64 > self.nodes.len() { return Err(Refusal::WorldFull) }
         }
         let cost = self.cost(node, what);
@@ -181,8 +268,7 @@ impl World {
     /// Pays for a move and makes it.
     pub fn order(&mut self, node: usize, what: Move) -> Result<(), Refusal> {
         let cost = self.check(node, what)?;
-        let arms = self.arms(node, what);
-        let long = self.piece_length(node);
+        let routes = self.routes(node, what);
         self.player_mut().expect("checked above").pay(cost);
         if what == Move::Upgrade {
             self.nodes[node].level += 1;
@@ -191,8 +277,9 @@ impl World {
         let from = self.nodes[node];
         let mut first = self.arms_of(node) == 0;
         self.nodes[node].tip = 0;
-        for dir in arms {
-            let Some(&[x, y, z]) = self.run(node, dir).first() else { continue };
+        let exact = matches!(what, Move::Reach { .. });
+        for Route { dir, length, ends, .. } in routes {
+            let Some(&[x, y, z]) = ends.first() else { continue };
             // The first run carries the stem on, and the others branch off it.
             let order = from.order + if first { 0 } else { 1 };
             first = false;
@@ -200,7 +287,7 @@ impl World {
                 kind: from.kind, plant: from.plant, parent: node as u32, order, tip: 1, born: self.env.tick,
                 x, y, z, dx: dir[0], dy: dir[1], dz: dir[2],
                 radius: if from.kind == part::ROOT { 0.0036 } else { 0.006 },
-                length: long, food: from.food, saved: (RUN - 1) as f32, ..Node::default()
+                length, food: from.food, saved: if exact { ends.len() as u32 - 1 } else { RUN - 1 } as f32, ..Node::default()
             };
             self.env.node_count += 1;
         }

@@ -134,6 +134,13 @@ fn aim_cut(
         let foot = vec2(plant.x, plant.z);
         if foot.distance(at) < 16.0 { behind = behind.max((at - foot).dot(normal) + plant.root_spread * 0.95 + 0.25) }
     }
+    // The wall must not hide points that can be chosen.
+    if let Some(aim) = &view.aim {
+        for (cell, _) in &aim.points {
+            let [x, _, z] = game.world.middle(*cell);
+            behind = behind.max((at - vec2(x, z)).dot(normal) + 0.4);
+        }
+    }
     let behind = behind.min(12.0);
     cut.behind = if was_open { cut.behind + (behind - cut.behind) * (1.0 - (-time.delta_secs() * 5.0).exp()) } else { behind };
     cut.normal = normal;

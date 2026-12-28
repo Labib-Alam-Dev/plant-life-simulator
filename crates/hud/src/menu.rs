@@ -217,7 +217,7 @@ pub fn how_to_page(parent: &mut ChildSpawnerCommands) {
                 for (head, body) in [
                     ("The goal", goal.as_str()),
                     ("Learn from old trees", "Each kind of tree has a way of growing that suits its soil. The mature trees around you already do it. Fly to one of your kind, look at it underground, and read how it differs from you."),
-                    ("Then grow like it", "You start with one branch node and one root node. Click a node to extend it, to upgrade it, or to split it at the angle you choose. Shape your roots like theirs."),
+                    ("Then grow like it", "You start with one branch node and one root node. Click a node, choose Extend or Split, and click the glowing points that it should grow to. Upgrade a node to split it further. Shape your roots like theirs."),
                     ("Earn and spend", "Leaves catch sunlight and carbon dioxide. Roots bring in water, nitrogen, phosphorus and potassium. Every move costs some of them. Leaves and fruit grow by themselves."),
                     ("Find the patches", "Minerals lie in coloured patches and water in springs. Rest the mouse on one underground to see how much it holds."),
                 ] {
@@ -243,7 +243,7 @@ pub fn how_to_page(parent: &mut ChildSpawnerCommands) {
     });
 }
 
-const KEYS: [(&str, &str); 22] = [
+const KEYS: [(&str, &str); 21] = [
     ("Right drag", "Look around"),
     ("Middle drag, WASD", "Move the camera"),
     ("Wheel, Q, E", "Move closer or further away"),
@@ -252,11 +252,10 @@ const KEYS: [(&str, &str); 22] = [
     ("Tab", "Look underground"),
     ("O", "Next soil colouring"),
     ("V", "Find a mature tree of your kind"),
-    ("G", "Extend the picked node"),
-    ("B", "Split it"),
+    ("G", "Extend the picked node: click a glowing point"),
+    ("B", "Split it: click a point for each new end"),
     ("U", "Upgrade it"),
-    ("[ and ]", "Angle of new growth"),
-    (", and .", "Turn it around the node"),
+    ("Enter", "Split to the points chosen so far"),
     ("N", "Pick your next end"),
     ("X", "Cut it off"),
     ("Space", "Pause"),

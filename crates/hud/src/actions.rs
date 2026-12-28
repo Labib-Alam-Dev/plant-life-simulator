@@ -37,9 +37,10 @@ pub enum Action {
     Extend,
     Split,
     Upgrade,
-    /// Turn new growth, in steps.
-    Lean(i32),
-    Turn(i32),
+    /// Grows to the points chosen so far.
+    Grow,
+    /// Stops choosing points.
+    StopAiming,
     /// Picks the next end of the player's plant.
     NextEnd,
     Cut,
@@ -75,7 +76,7 @@ fn press(pressed: On<Activate>, buttons: Query<&Action>, mut actions: MessageWri
 }
 
 /// Keys that work while playing, with what the "How to play" page says about them.
-pub const PLAY_KEYS: [(KeyCode, Action); 20] = [
+pub const PLAY_KEYS: [(KeyCode, Action); 17] = [
     (KeyCode::Space, Action::Pause),
     (KeyCode::Digit1, Action::Speed(0)),
     (KeyCode::Digit2, Action::Speed(1)),
@@ -87,10 +88,7 @@ pub const PLAY_KEYS: [(KeyCode, Action); 20] = [
     (KeyCode::KeyG, Action::Extend),
     (KeyCode::KeyB, Action::Split),
     (KeyCode::KeyU, Action::Upgrade),
-    (KeyCode::BracketLeft, Action::Lean(-1)),
-    (KeyCode::BracketRight, Action::Lean(1)),
-    (KeyCode::Comma, Action::Turn(-1)),
-    (KeyCode::Period, Action::Turn(1)),
+    (KeyCode::Enter, Action::Grow),
     (KeyCode::KeyX, Action::Cut),
     (KeyCode::KeyN, Action::NextEnd),
     (KeyCode::KeyV, Action::FindTeacher),
@@ -102,6 +100,7 @@ fn keys(
     keys: Res<ButtonInput<KeyCode>>,
     screen: Res<State<Screen>>,
     pages: Res<Pages>,
+    view: Res<View>,
     nav: TabNavigation,
     groups: Query<(Entity, &TabGroup)>,
     mut focus: ResMut<InputFocus>,
@@ -111,7 +110,9 @@ fn keys(
     if keys.just_pressed(KeyCode::KeyM) { actions.write(Action::Mute); }
     if *screen.get() == Screen::Playing && !pages.is_open() {
         for (key, action) in PLAY_KEYS {
-            if keys.just_pressed(key) { actions.write(action); }
+            if !keys.just_pressed(key) { continue }
+            // Escape first gets out of choosing points.
+            actions.write(if key == KeyCode::Escape && view.aim.is_some() { Action::StopAiming } else { action });
         }
         return;
     }

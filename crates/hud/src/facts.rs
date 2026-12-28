@@ -41,9 +41,8 @@ pub struct Facts {
     pub limiting: Option<Need>,
     pub danger: Option<Danger>,
     pub picked: Option<Picked>,
-    /// Where new growth goes, in radians.
-    pub angle: f32,
-    pub turn: f32,
+    /// Points are being chosen for new growth.
+    pub aim: Option<Aiming>,
     /// What the mouse points at underground.
     pub ground: Option<Ground>,
     /// The cut waits for the player to say yes.
@@ -55,7 +54,7 @@ pub struct Facts {
 }
 
 /// A move, what it costs, and why it can't be made now.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct Offer {
     pub cost: Amounts,
     pub refused: Option<Refusal>,
@@ -91,6 +90,17 @@ pub struct Picked {
     pub is_base: bool,
     pub leaf_beyond: f32,
     pub cut: Cut,
+}
+
+/// How far the choice of points has come.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Aiming {
+    pub split: bool,
+    pub chosen: usize,
+    /// Most points that can be chosen.
+    pub most: usize,
+    /// The move to the points chosen and the one under the mouse.
+    pub offer: Offer,
 }
 
 /// The wild plant being inspected.
@@ -149,7 +159,6 @@ pub struct Measured {
     revision: u64,
     inspected: Option<u32>,
     picked: Option<usize>,
-    aim: (f32, f32),
     pointed: Option<usize>,
     wait: f32,
 }
@@ -213,12 +222,16 @@ pub fn gather(
         facts.teacher_alive = shape::teachers(world, me.species).next().is_some();
         facts.other = view.inspected.and_then(|id| inspect(world, id));
     }
-    let aim = (picking.angle, picking.turn);
-    (facts.angle, facts.turn) = aim;
-    if ticked || view.picked != last.picked || aim != last.aim || game.is_changed() {
-        (last.picked, last.aim) = (view.picked, aim);
-        facts.picked = view.picked.and_then(|node| picked(world, node, aim));
+    if ticked || view.picked != last.picked || game.is_changed() {
+        last.picked = view.picked;
+        facts.picked = view.picked.and_then(|node| picked(world, node));
     }
+    facts.aim = view.aim.as_ref().zip(view.picked).map(|(aim, node)| Aiming {
+        split: aim.split,
+        chosen: aim.chosen.len(),
+        most: if aim.split { world.free_forks(node) as usize } else { 1 },
+        offer: view.plan.map_or(Offer::default(), |what| offer(world, node, what)),
+    });
     if ticked || view.pointed != last.pointed {
         last.pointed = view.pointed;
         facts.ground = view.pointed.map(|cell| ground(world, cell));
@@ -251,17 +264,31 @@ fn inspect(world: &World, id: u32) -> Option<Other> {
     })
 }
 
-fn picked(world: &World, node: usize, (angle, turn): (f32, f32)) -> Option<Picked> {
+fn offer(world: &World, node: usize, what: Move) -> Offer {
+    Offer { cost: world.cost(node, what), refused: world.check(node, what).err() }
+}
+
+fn picked(world: &World, node: usize) -> Option<Picked> {
     let n = world.live_nodes().get(node)?;
-    let offer = |what| Offer { cost: world.cost(node, what), refused: world.check(node, what).err() };
+    let forks = world.free_forks(node);
+    // What the nearest points would cost.
+    let near = world.reachable(node);
+    let least = |count: usize| offer(world, node, Move::reach(near.iter().copied().take(count)));
+    let extend = least(1);
+    // With one fork there is something to split only if growth has already left here.
+    let split = match forks {
+        1 if world.arms_of(node) == 0 => Offer { refused: Some(Refusal::Full), ..default() },
+        0 | 1 => extend,
+        _ => least(2),
+    };
     Some(Picked {
         node,
         is_root: n.kind == world::part::ROOT,
         level: n.level,
-        forks: world.free_forks(node),
-        extend: offer(Move::Extend { angle, turn }),
-        split: offer(Move::Split { angle, turn }),
-        upgrade: offer(Move::Upgrade),
+        forks,
+        extend,
+        split,
+        upgrade: offer(world, node, Move::Upgrade),
         is_base: n.parent == NONE,
         leaf_beyond: n.load,
         cut: shape::cut(world, node),

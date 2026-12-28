@@ -37,6 +37,8 @@ enum Do {
     PointAtTree,
     /// Moves the pointer onto the nearest patch below the player's plant.
     PointAtPatch,
+    /// Moves the pointer onto one of the points that can be chosen, counted from the farthest.
+    PointAtReach(usize),
     Press,
     Release,
     Tap(KeyCode),
@@ -82,8 +84,12 @@ fn scene(name: &str) -> Option<Scene> {
         "cut" => game(1, 45, true, &[skip, Change(|g, v| v.picked = low_shoot(&g.world)), Act(Action::Cut), Wait(10)]),
         "roots" => game(1, 45, true, &[skip, Act(Action::Underground), PointAtPlant(part::ROOT), Press, Release, Wait(10)]),
         "patch" => game(1, 45, true, &[skip, Act(Action::Underground), Wait(8), PointAtPatch, Wait(10)]),
-        "buy" => game(1, 0, true, &[skip, Hours(30), Act(Action::Underground), Act(Action::NextEnd), Report, Tap(KeyCode::BracketRight), Tap(KeyCode::KeyG), Report,
-            Hours(4), Tap(KeyCode::KeyU), Report, Tap(KeyCode::KeyB), Report, Hours(4), Wait(10)]),
+        "buy" => game(1, 0, true, &[skip, Hours(30), Act(Action::Underground), Act(Action::NextEnd), Report, Tap(KeyCode::KeyG), Wait(30), PointAtReach(3), Report, Press, Release, Report,
+            Hours(4), Change(|g, _| g.world.player_mut().unwrap().water = 0.3), Tap(KeyCode::KeyU), Report, Tap(KeyCode::KeyB), Wait(30), PointAtReach(3), Press, Release, Report, PointAtReach(5), Press, Release, Report, Hours(4), Wait(10)]),
+        "reach" => game(1, 0, true, &[skip, Hours(30), Act(Action::Underground), Act(Action::NextEnd), Act(Action::Extend), Wait(60), PointAtReach(2), Wait(10)]),
+        "reach2" => game(1, 45, true, &[skip, Act(Action::Underground), Act(Action::NextEnd), Act(Action::Upgrade), Act(Action::Upgrade), Act(Action::Split), Wait(60),
+            PointAtReach(1), Press, Release, PointAtReach(4), Wait(10), Report]),
+        "reach3" => game(1, 20, true, &[skip, Act(Action::NextEnd), Act(Action::Extend), Wait(60), PointAtReach(2), Wait(10), Report]),
         "tip" => game(1, 45, true, &[skip, Point(200.0, 480.0), Wait(12)]),
         "tip2" => game(1, 45, true, &[skip, Point(1225.0, 690.0), Wait(12)]),
         "danger" => game(1, 30, true, &[skip, Change(|g, _| { let p = g.world.player_mut().unwrap(); p.sugar = 0.0; p.health = 0.44; p.leaf_area = 0.0; p.light_ok = 0.2; for n in &mut g.world.nodes { if n.plant == g.world.env.player { n.leaf = 0.0 } } }), Hours(2), Wait(4)]),
@@ -320,6 +326,14 @@ fn follow(
             let seen = world.live_nodes().iter().filter(|n| n.plant != world.env.player && n.kind == part::SHOOT && n.leaf > 0.1)
                 .filter_map(|n| place(n.x, n.y, n.z)).find(|p| (330.0 * scale..900.0 * scale).contains(&p.x) && (150.0 * scale..500.0 * scale).contains(&p.y));
             if let Some(at) = seen { point(at) } else { println!("no wild tree in view") }
+        }
+        Do::PointAtReach(k) => {
+            let world = &game.as_ref().unwrap().world;
+            let Some(aim) = &view.aim else { println!("nothing to choose"); return };
+            let open: Vec<usize> = aim.points.iter().filter(|p| p.1 && !aim.chosen.contains(&p.0)).map(|p| p.0).collect();
+            println!("{} points, {} can be paid for", aim.points.len(), open.len());
+            let [x, y, z] = world.middle(open[open.len() - 1 - k]);
+            if let Some(at) = place(x, y, z) { point(at) }
         }
         Do::PointAtPatch => {
             let world = &game.as_ref().unwrap().world;

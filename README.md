@@ -13,8 +13,8 @@ The simulation is written in [Blood](https://github.com/anomalyco/blood) and the
 Run `cargo run --release -p plant-life-simulator`. The first build takes a while. On Windows,
 `scripts\package-windows.ps1` makes a folder with a program you can double-click.
 
-Choose oak, pine or birch and grow it from a seed, node by node: extend a branch or root, split it at an angle you
-choose, or upgrade it. Every move costs sunlight, carbon dioxide, water or minerals. Minerals stain the soil, so go
+Choose oak, pine or birch and grow it from a seed, node by node: extend, split or upgrade a branch or root, and
+click the glowing points that it should grow to. Every move costs sunlight, carbon dioxide, water or minerals. Minerals stain the soil, so go
 underground, point at a coloured patch to see what it holds, and send a root there.
 
 You win when 10 of your seedlings become saplings, and lose if your plant dies first. Mature trees of your kind show

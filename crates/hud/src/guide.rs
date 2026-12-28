@@ -36,7 +36,7 @@ const STEPS: [Step; 7] = [
     },
     Step {
         title: "Grow your first root",
-        words: "Go back to your plant with F. You have one branch node and one root node. Click the root node, choose an angle on the left, and press Extend.",
+        words: "Go back to your plant with F. You have one branch node and one root node. Click the root node and press Extend. Every point that the new root can get to lights up. Click one of them.",
         done: |f, _, start| f.me.roots > start.roots.max(1),
     },
     Step {

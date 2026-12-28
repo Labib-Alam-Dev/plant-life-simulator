@@ -3,39 +3,24 @@
 use bevy::{
     picking::hover::Hovered,
     prelude::*,
-    ui_widgets::{Slider, SliderDragState, SliderRange, SliderThumb, SliderValue, TrackClick, ValueChange},
+    ui_widgets::{Slider, SliderDragState, SliderRange, SliderThumb, SliderValue, TrackClick},
 };
-use session::{Game, Screen};
 use world::{Amounts, MOST_LEVEL, stage};
 
 use crate::{
     actions::Action,
     facts::{Facts, Offer, Picked},
-    pick::Picking,
     style::*,
     words::{self, CURRENCIES, amount},
 };
 
 const THUMB: f32 = 13.0;
 
-/// Which of the two directions of new growth a slider sets.
-#[derive(Component, Clone, Copy, PartialEq)]
-enum Aim {
-    /// How far away from the node's own direction, up to a right angle.
-    Angle,
-    /// Around the node, up to a full turn.
-    Turn,
-}
-
-/// Widest angle, in radians.
-pub const WIDEST: f32 = std::f32::consts::FRAC_PI_2;
-
 pub struct GrowthPlugin;
 
 impl Plugin for GrowthPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(changed)
-            .add_systems(Update, (follow.run_if(in_state(Screen::Playing).and_then(resource_exists::<Game>)), place_thumbs).chain());
+        app.add_systems(Update, place_thumbs);
     }
 }
 
@@ -82,11 +67,24 @@ pub fn panel(parent: &mut ChildSpawnerCommands) {
             None => "Grow your plant".into(),
             Some(p) => words::node_title(p.is_root, p.level),
         }, HEAD, TEXT));
+        panel.spawn((column(6.0), ShowIf(|f| f.aim.is_some()), Pickable::IGNORE)).with_children(|aim| {
+            aim.spawn(live_text(|f| f.aim.map(|a| words::aim_line(a.split, a.chosen, a.most)).unwrap_or_default(), BODY, TEXT));
+            aim.spawn(text("Points in a patch glow in its colour. Small red ones cost more than you have.", SMALL, MUTED));
+            aim.spawn((Node { flex_wrap: FlexWrap::Wrap, min_height: px(17), ..row(6.0) }, Pickable::IGNORE)).with_children(|line| {
+                line.spawn(live_text(|f| if f.aim.is_some_and(|a| a.offer.cost != Amounts::default()) { "Costs" } else { "Point at one to see what it costs" }.into(), SMALL, MUTED));
+                for (k, currency) in CURRENCIES.iter().enumerate() { line.spawn((bold("", SMALL, currency.color), AimCost(k))); }
+            });
+            aim.spawn((Node { column_gap: px(6), ..default() }, Pickable::IGNORE)).with_children(|line| {
+                let mut grow = text_button(line, "Grow now", Action::Grow, true);
+                grow.insert((Tip("Grows to the points chosen so far (Enter)"), DisabledIf(|f| f.aim.is_none_or(|a| a.chosen == 0)), ShowIf(|f| f.aim.is_some_and(|a| a.split))));
+                text_button(line, "Cancel", Action::StopAiming, false).insert(Tip("Back to the node (Esc)"));
+            });
+        });
         panel.spawn((column(6.0), ShowIf(|f| f.picked.is_none()), Pickable::IGNORE)).with_children(|none| {
             none.spawn(text("Every glowing point on your plant is a node. Click one to make it longer, split it or upgrade it.", SMALL, MUTED));
             text_button(none, "Pick an end of mine", Action::NextEnd, true).insert(Tip("Goes through the ends of your roots, or of your branches when you are above ground (N)"));
         });
-        panel.spawn((column(6.0), ShowIf(|f| f.picked.is_some()), Pickable::IGNORE)).with_children(|some| {
+        panel.spawn((column(6.0), ShowIf(|f| f.picked.is_some() && f.aim.is_none()), Pickable::IGNORE)).with_children(|some| {
             some.spawn(live_text(|f| picked(f, |p| words::node_line(p.forks, p.level, p.is_root)), SMALL, MUTED));
             some.spawn((row(3.0), Pickable::IGNORE)).with_children(|pips| {
                 let lit: [fn(&Facts) -> Color; MOST_LEVEL as usize] = [|f| level_pip(f, 1), |f| level_pip(f, 2), |f| level_pip(f, 3)];
@@ -97,18 +95,8 @@ pub fn panel(parent: &mut ChildSpawnerCommands) {
                     ));
                 }
             });
-            let sliders: [(fn(&Facts) -> String, Aim, &str); 2] = [
-                (|f| format!("Angle {:.0}°", f.angle.to_degrees()), Aim::Angle, "How sharply new growth turns away from this node: 0° goes straight on, 90° goes sideways ([ and ])"),
-                (|f| format!("Turn {:.0}°", f.turn.to_degrees()), Aim::Turn, "Which way around the node it goes (, and .)"),
-            ];
-            for (words, aim, tip) in sliders {
-                some.spawn((row(8.0), Hovered::default(), Tip(tip))).with_children(|line| {
-                    line.spawn((live_text(words, SMALL, TEXT), Node { width: px(68), ..default() }));
-                    slider(line, aim);
-                });
-            }
-            offer(some, "Extend", Action::Extend, "Grows one run on from here (G)", |p| &p.extend);
-            offer(some, "Split", Action::Split, "Grows a run into every free fork, spread evenly around (B)", |p| &p.split);
+            offer(some, "Extend", Action::Extend, "Grows on from here to a point that you choose (G)", |p| &p.extend);
+            offer(some, "Split", Action::Split, "Grows to several points at once, one for each free fork (B)", |p| &p.split);
             offer(some, "Upgrade", Action::Upgrade, "Room for one more fork. A branch carries more leaves, and a root drinks and feeds faster (U)", |p| &p.upgrade);
             some.spawn((Node { column_gap: px(6), ..default() }, Pickable::IGNORE)).with_children(|line| {
                 for (words, action, tip) in [
@@ -133,6 +121,10 @@ fn level_pip(f: &Facts, n: u32) -> Color {
 #[derive(Component)]
 pub struct OfferCost(fn(&Picked) -> &Offer, usize);
 
+/// One currency in the cost of the points being chosen.
+#[derive(Component)]
+pub struct AimCost(usize);
+
 /// Says why a move can't be made.
 #[derive(Component)]
 pub struct OfferReason(fn(&Picked) -> &Offer);
@@ -149,6 +141,8 @@ fn offer(parent: &mut ChildSpawnerCommands, name: &str, action: Action, tip: &'s
             made.insert((Tip(tip), DisabledIf(off)));
             made.entry::<Node>().and_modify(|mut node| { node.width = px(78); node.flex_shrink = 0.0 });
             line.spawn((Node { flex_wrap: FlexWrap::Wrap, row_gap: px(0), ..row(6.0) }, Pickable::IGNORE)).with_children(|costs| {
+                // Further points cost more.
+                if action != Action::Upgrade { costs.spawn(text("from", SMALL, MUTED)); }
                 for (k, currency) in CURRENCIES.iter().enumerate() { costs.spawn((bold("", SMALL, currency.color), OfferCost(which, k))); }
             });
         });
@@ -160,12 +154,20 @@ fn offer(parent: &mut ChildSpawnerCommands, name: &str, action: Action, tip: &'s
 pub fn show_offers(
     facts: Res<Facts>,
     mut costs: Query<(&OfferCost, &mut Text, &mut TextColor, &mut Node)>,
-    mut reasons: Query<(&OfferReason, &mut Text, &mut Node), Without<OfferCost>>,
+    mut aims: Query<(&AimCost, &mut Text, &mut TextColor, &mut Node), Without<OfferCost>>,
+    mut reasons: Query<(&OfferReason, &mut Text, &mut Node), (Without<OfferCost>, Without<AimCost>)>,
 ) {
     let Some(picked) = &facts.picked else { return };
     let have: Amounts = facts.me.stores();
     for (OfferCost(which, k), mut words, mut color, mut node) in &mut costs {
         let cost = which(picked).cost.to_array()[*k];
+        node.display = if cost > 0.0 { Display::Flex } else { Display::None };
+        let now = format!("{} {}", amount(*k, cost), CURRENCIES[*k].short);
+        if words.0 != now { words.0 = now }
+        color.set_if_neq(TextColor(if have.to_array()[*k] < cost { DANGER } else { CURRENCIES[*k].color }));
+    }
+    for (AimCost(k), mut words, mut color, mut node) in &mut aims {
+        let cost = facts.aim.map_or(0.0, |a| a.offer.cost.to_array()[*k]);
         node.display = if cost > 0.0 { Display::Flex } else { Display::None };
         let now = format!("{} {}", amount(*k, cost), CURRENCIES[*k].short);
         if words.0 != now { words.0 = now }
@@ -203,25 +205,6 @@ pub fn slider(parent: &mut ChildSpawnerCommands, kind: impl Component) {
             BackgroundColor(LEAF),
         ));
     });
-}
-
-fn changed(change: On<ValueChange<f32>>, sliders: Query<&Aim>, mut picking: ResMut<Picking>) {
-    match sliders.get(change.source) {
-        Ok(Aim::Angle) => picking.angle = change.value * WIDEST,
-        Ok(Aim::Turn) => picking.turn = change.value * std::f32::consts::TAU,
-        Err(_) => {}
-    }
-}
-
-/// Keeps the sliders where the keys put the direction.
-fn follow(picking: Res<Picking>, sliders: Query<(Entity, &Aim, &SliderValue)>, mut commands: Commands) {
-    for (entity, aim, value) in &sliders {
-        let now = match aim {
-            Aim::Angle => picking.angle / WIDEST,
-            Aim::Turn => picking.turn / std::f32::consts::TAU,
-        };
-        if value.0 != now { commands.entity(entity).insert(SliderValue(now)); }
-    }
 }
 
 type Moved = Or<(Changed<SliderValue>, Changed<Hovered>, Changed<SliderDragState>)>;

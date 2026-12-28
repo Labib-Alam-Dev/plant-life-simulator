@@ -148,6 +148,34 @@ fn moves_cost_what_they_say_and_grow_pieces() {
 }
 
 #[test]
+fn growth_goes_to_the_points_that_were_chosen() {
+    let mut world = World::new(10, Size::SMALL);
+    world.plant_player(0);
+    while world.player().is_some_and(|p| p.stage == stage::SEED) { world.tick() }
+    for node in world.player_bases().map(|n| n.expect("a base")) {
+        let me = world.player_mut().expect("a player");
+        (me.sugar, me.carbon, me.water, me.nitrogen, me.phosphorus, me.potassium) = (50.0, 50.0, 5.0, 5.0, 5.0, 5.0);
+        let near = world.reachable(node);
+        assert!(near.len() > 4, "only {} points to choose from", near.len());
+        assert!(near.iter().all(|&cell| world.check(node, Move::reach([cell])).is_ok()));
+        // Two at once need a second fork.
+        let ends = [near[near.len() - 1], near[near.len() - 2]];
+        assert_eq!(world.check(node, Move::reach(ends)), Err(Refusal::Full));
+        world.order(node, Move::Upgrade).expect("it can be paid for");
+        world.order(node, Move::reach(ends)).expect("both have room");
+        for _ in 0..4 { world.tick() }
+        let kind = world.nodes[node].kind;
+        for end in ends {
+            let [x, y, z] = world.middle(end);
+            let gap = world.live_nodes().iter().filter(|n| n.plant == world.env.player && n.kind == kind)
+                .map(|n| ((n.x - x).powi(2) + (n.y - y).powi(2) + (n.z - z).powi(2)).sqrt()).fold(f32::MAX, f32::min);
+            assert!(gap < 0.25, "growth stopped {gap} m short");
+        }
+        assert_eq!(world.check(node, Move::reach([node])), Err(Refusal::Full));
+    }
+}
+
+#[test]
 fn patches_are_rich_and_lie_where_their_trees_reach() {
     let world = World::new(3, Size::FULL);
     let used: Vec<usize> = (0..PATCHES).filter(|&i| world.patches[i].kind != 0).collect();

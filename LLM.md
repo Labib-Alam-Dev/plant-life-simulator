@@ -15,7 +15,7 @@ The owner's rules for the design, from 2026-12-28:
 - The world is a 3D grid of points, each one material: air, loam, sand, peat, clay, gravel, rock, water or a mineral.
   They are placed procedurally above and below ground. Above ground varies little, below ground a lot.
 - A tree is connected nodes and branches. A seed starts with one branch node on top and one root node below. The
-  player extends, splits (at any angle) and upgrades nodes. Nothing but leaves grows by itself.
+  player extends, splits and upgrades nodes, and clicks the points of the grid that new growth goes to. Nothing but leaves grows by itself.
 - Sunlight, carbon dioxide, water, nitrogen, phosphorus and potassium are the currency.
 - Minerals and springs lie in patches, at the depth where the habitat's own trees root. Pointing at one highlights it
   and shows how much of each it holds.
@@ -106,3 +106,6 @@ After any change to `sim/` or species traits, run `evolve` and then `contest`.
   growth still wins often for oak (8 of 12) and pine (10 of 12).
 - 2026-12-28: The colour key underground uses the same muted colours as the soil stains. 67 to 112 frames per second on
   the owner's PC.
+- 2026-12-28: On the owner's feedback, Extend and Split light up every point of the grid that the node can grow to, in
+  the colour of what lies there. Clicking one grows to it, and a split takes one point for each free fork (`Move::Reach`,
+  `World::reachable`). This replaced the angle and turn sliders. Computer players still aim by angle.
