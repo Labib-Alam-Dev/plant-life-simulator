@@ -1,4 +1,4 @@
-//! Markers on the player's plant, on the picked piece and where the player is steering.
+//! Markers on the player's plant: its nodes, the picked one, and where the next move would grow.
 
 use std::f32::consts::TAU;
 
@@ -6,7 +6,7 @@ use bevy::camera::visibility::NoFrustumCulling;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use session::{Game, View};
-use world::{NONE, part};
+use world::{Move, NONE, part};
 
 use crate::ambience::SharedBuffer;
 use crate::camera::CameraFocus;
@@ -16,16 +16,22 @@ use crate::stage::{Stage, player};
 use crate::tree::{Surface, bead, lean_at, sleeve};
 
 const GOLD: Vec3 = vec3(1.0, 0.50, 0.05);
-const SHOOT_AIM: Vec3 = vec3(0.45, 1.0, 0.40);
-const ROOT_AIM: Vec3 = vec3(1.0, 0.55, 0.20);
+const YES: Vec3 = vec3(0.40, 1.0, 0.35);
+const NO: Vec3 = vec3(1.0, 0.16, 0.08);
+/// Most nodes that are marked.
+const MARKED: usize = 900;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
     Ring,
     Pointer,
     Picked,
-    ShootAim,
-    RootAim,
+    Nodes,
+    /// Where a move would grow that can be made now, and one that can't.
+    Plan,
+    Refused,
+    /// The point of the grid under the mouse.
+    Point,
 }
 
 /// One marker, and what its mesh was made from.
@@ -49,8 +55,10 @@ fn spawn(shared: Res<SharedBuffer>, meshes: ResMut<Assets<Mesh>>, mut materials:
         (Kind::Ring, GOLD, 1.0, 0.0),
         (Kind::Pointer, GOLD, 1.4, 0.4),
         (Kind::Picked, vec3(1.0, 0.90, 0.55), 1.5, 1.0),
-        (Kind::ShootAim, SHOOT_AIM, 1.0, 1.0),
-        (Kind::RootAim, ROOT_AIM, 1.1, 1.0),
+        (Kind::Nodes, vec3(1.0, 0.78, 0.30), 0.9, 1.0),
+        (Kind::Plan, YES, 1.2, 1.0),
+        (Kind::Refused, NO, 1.1, 1.0),
+        (Kind::Point, vec3(0.9, 0.95, 1.0), 0.9, 1.0),
     ] {
         commands.spawn((
             Marker { kind, mesh: meshes.reserve_handle(), made: None },
@@ -79,7 +87,6 @@ fn update(
             let sim = &game.world;
             let plant = player(sim)?;
             let foot = vec3(plant.x, plant.y, plant.z);
-            let aimed = |bit: u32| (plant.aim & bit != 0).then_some(());
             match marker.kind {
                 Kind::Ring => {
                     // Grows with the plant, and with distance so that it can still be seen. Steps of a tenth save rebuilding.
@@ -100,18 +107,19 @@ fn update(
                     let n = sim.live_nodes().get(index).filter(|n| n.kind != part::REMOVED)?;
                     Some([index as f32, n.x, n.y, n.z, n.radius, n.length, focus.distance.round(), 0.0])
                 }
-                Kind::ShootAim => {
-                    aimed(1)?;
-                    let top = foot + Vec3::Y * plant.height;
-                    let to = vec3(plant.shoot_aim_x, plant.shoot_aim_y, plant.shoot_aim_z);
-                    Some([top.x, top.y, top.z, to.x, to.y, to.z, focus.distance.round(), 0.0])
+                Kind::Nodes => Some([game.revision as f32, focus.distance.ln().mul_add(8.0, 0.0).round(), view.underground as u8 as f32, stage.land_id as f32, 0.0, 0.0, 0.0, 0.0]),
+                Kind::Plan | Kind::Refused => {
+                    let (node, what) = (view.picked?, view.plan?);
+                    if sim.check(node, what).is_ok() != (marker.kind == Kind::Plan) { return None }
+                    let (Move::Extend { angle, turn } | Move::Split { angle, turn }) = what else { return None };
+                    let split = matches!(what, Move::Split { .. }) as u8 as f32;
+                    Some([node as f32, split, angle, turn, focus.distance.round(), sim.nodes[node].level as f32, game.revision as f32, 0.0])
                 }
-                Kind::RootAim => {
-                    aimed(2)?;
-                    let to = vec3(plant.root_aim_x, plant.root_aim_y, plant.root_aim_z);
-                    // Targets in the ground can only be seen when it is open.
-                    if !view.underground { return None }
-                    Some([foot.x, foot.y, foot.z, to.x, to.y, to.z, focus.distance.round(), 0.0])
+                Kind::Point => {
+                    let i = view.pointed?;
+                    let (nx, nz) = (sim.env.nx as usize, sim.env.nz as usize);
+                    let at = vec3((i % nx) as f32 + 0.5, (i / nx / nz) as f32 + 0.5, (i / nx % nz) as f32 + 0.5) * sim.env.cell;
+                    Some([at.x, at.y, at.z, 0.0, 0.0, 0.0, 0.0, 0.0])
                 }
             }
         });
@@ -123,8 +131,25 @@ fn update(
             Kind::Ring => ring(&stage.land, vec3(plan[0], plan[1], plan[2]), plan[3]),
             Kind::Pointer => pointer(),
             Kind::Picked => picked(&game.world, plan[0] as usize, focus.distance),
-            Kind::ShootAim | Kind::RootAim => {
-                trail(vec3(plan[0], plan[1], plan[2]), vec3(plan[3], plan[4], plan[5]), (focus.distance * 0.0045).clamp(0.004, 0.10))
+            Kind::Nodes => joints(&game.world, focus.distance, view.underground),
+            Kind::Plan | Kind::Refused => {
+                let mut out = Surface::default();
+                if let (Some(node), Some(what)) = (view.picked, view.plan) {
+                    let n = game.world.nodes[node];
+                    let size = (focus.distance * 0.0035).clamp(0.003, 0.05);
+                    for dir in game.world.arms(node, what) {
+                        // An arm with no room is still shown, as far as it would go.
+                        let run = game.world.run(node, dir);
+                        let to = run.last().map_or_else(|| vec3(n.x, n.y, n.z) + Vec3::from_array(dir) * 0.3, |&at| Vec3::from_array(at));
+                        trail(&mut out, vec3(n.x, n.y, n.z), to, size);
+                    }
+                }
+                out
+            }
+            Kind::Point => {
+                let mut out = Surface::default();
+                bead(&mut out, vec3(plan[0], plan[1], plan[2]), Vec3::Y, Vec2::splat(0.27), 16, Vec3::ONE, [0.0; 2]);
+                out
             }
         };
         meshes.insert(marker.mesh.id(), surface.mesh()).expect("the handle was reserved for this mesh");
@@ -180,15 +205,26 @@ fn picked(sim: &world::World, index: usize, distance: f32) -> Surface {
 }
 
 /// A dotted line to a glowing point.
-fn trail(from: Vec3, to: Vec3, size: f32) -> Surface {
-    let mut out = Surface::default();
+fn trail(out: &mut Surface, from: Vec3, to: Vec3, size: f32) {
     let long = from.distance(to);
     let count = ((long / (size * 9.0)) as usize).clamp(3, 40);
     for k in 1..count {
         let t = k as f32 / count as f32;
-        bead(&mut out, from.lerp(to, t), Vec3::Y, Vec2::splat(size * (0.5 + 0.4 * t)), 6, Vec3::splat(0.35 + 0.45 * t), [0.0; 2]);
+        bead(out, from.lerp(to, t), Vec3::Y, Vec2::splat(size * (0.5 + 0.4 * t)), 6, Vec3::splat(0.35 + 0.45 * t), [0.0; 2]);
     }
-    bead(&mut out, to, Vec3::Y, Vec2::splat(size * 3.4), 16, Vec3::ONE, [0.0; 2]);
-    bead(&mut out, to, Vec3::Y, Vec2::splat(size * 1.5), 12, Vec3::ONE, [0.0; 2]);
+    bead(out, to, Vec3::Y, Vec2::splat(size * 3.0), 12, Vec3::ONE, [0.0; 2]);
+    bead(out, to, Vec3::Y, Vec2::splat(size * 1.5), 12, Vec3::ONE, [0.0; 2]);
+}
+
+/// A bead on every node of the player's plant, larger and paler with each upgrade.
+fn joints(sim: &world::World, distance: f32, underground: bool) -> Surface {
+    let mut out = Surface::default();
+    let nodes = sim.live_nodes();
+    let mine = nodes.iter().enumerate().filter(|(_, n)| n.plant == sim.env.player && (n.kind == part::SHOOT || underground && n.kind == part::ROOT));
+    for (i, n) in mine.take(MARKED) {
+        let size = (n.radius * 1.5).max(distance * 0.0042) * (1.0 + 0.4 * n.level as f32);
+        let colour = vec3(1.0, 1.0, 1.0).lerp(vec3(0.75, 0.75, 0.75), 1.0 - n.level as f32 / world::MOST_LEVEL as f32);
+        bead(&mut out, vec3(n.x, n.y, n.z), Vec3::Y, Vec2::splat(size), 8, colour, [lean_at(nodes, i).1, 0.0]);
+    }
     out
 }

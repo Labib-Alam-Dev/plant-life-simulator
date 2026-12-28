@@ -43,9 +43,10 @@ pub struct Species {
     half_light: f32
     /// Water lost by a square metre of leaf in full sun, each hour.
     thirst: f32
-    /// Nitrogen and phosphorus used for each square metre of leaf.
+    /// Nitrogen, phosphorus and potassium used for each square metre of leaf.
     need_n: f32
     need_p: f32
+    need_k: f32
     /// Length of one new piece of shoot and root.
     shoot_step: f32
     root_step: f32
@@ -111,6 +112,9 @@ pub struct Plant {
     water: f32
     nitrogen: f32
     phosphorus: f32
+    potassium: f32
+    /// Carbon taken from the air and not yet built in. `sugar` is the sunlight a plant has caught.
+    carbon: f32
     /// 0 to 1. The plant dies at 0.
     health: f32
     /// 0 to 1: how well each need was met lately. The lowest one limits growth.
@@ -118,6 +122,7 @@ pub struct Plant {
     water_ok: f32
     nitrogen_ok: f32
     phosphorus_ok: f32
+    potassium_ok: f32
     leaf_area: f32
     wood: f32
     root_length: f32
@@ -130,14 +135,8 @@ pub struct Plant {
     /// Sugar made and spent in the last tick.
     income: f32
     upkeep: f32
-    /// Where the player is steering: bit 0 steers shoots, bit 1 steers roots.
-    aim: u32
-    shoot_aim_x: f32
-    shoot_aim_y: f32
-    shoot_aim_z: f32
-    root_aim_x: f32
-    root_aim_y: f32
-    root_aim_z: f32
+    /// 1 when somebody grows it piece by piece. Its ends wait for orders instead of growing by the genes.
+    manual: u32
     // Working values, only meaningful inside a tick.
     w_shoot: f32
     w_root: f32
@@ -184,10 +183,24 @@ pub struct Node {
     fruit: f32
     /// Average light on a shoot, or usefulness of the soil around a root.
     food: f32
-    /// Sugar saved towards the next piece.
+    /// Sugar saved towards the next piece. On a plant grown by hand, pieces that are paid for and still to come.
     saved: f32
     /// Working value: sum of the squared radii of the children.
     pipe: f32
+    /// Upgrades, 0 to 3. Each lets the piece split once more, and carry more leaves or drink more.
+    level: u32
+}
+
+/// A lens of ground that is rich in one thing. `kind` is the material that marks it, or 0 for an unused slot.
+@repr(C) @derive(Copy)
+pub struct Patch {
+    kind: u32
+    x: f32
+    y: f32
+    z: f32
+    /// Half its width and half its height.
+    wide: f32
+    tall: f32
 }
 
 /// Something worth showing. `kind`: 1 sprouted, 2 became a sapling, 3 became an adult, 4 died, 5 branch broke,
@@ -208,6 +221,14 @@ pub const SOIL_LOAM: u8 = 1
 pub const SOIL_SAND: u8 = 2
 pub const SOIL_PEAT: u8 = 3
 pub const SOIL_ROCK: u8 = 4
+pub const SOIL_CLAY: u8 = 5
+pub const SOIL_GRAVEL: u8 = 6
+/// Open water: a pond above ground, a spring below.
+pub const SOIL_WATER: u8 = 7
+/// Minerals rich in nitrogen, phosphorus and potassium.
+pub const SOIL_NITRATE: u8 = 8
+pub const SOIL_PHOSPHATE: u8 = 9
+pub const SOIL_POTASH: u8 = 10
 
 /// A repeatable number from 0 up to 1.
 @overflow(wrap)

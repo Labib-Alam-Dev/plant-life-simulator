@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, atomic::{AtomicU32, Ordering}};
 
 use bevy::prelude::*;
-use world::{Event as WorldEvent, Outcome, Size, World};
+use world::{Event as WorldEvent, Move, Outcome, Size, World};
 
 /// Real seconds for one tick (an hour of world time) at normal speed. A game of 120 days takes about 36 minutes.
 pub const TICK_SECONDS: f32 = 0.75;
@@ -53,6 +53,7 @@ pub enum Overlay {
     Water,
     Nitrogen,
     Phosphorus,
+    Potassium,
 }
 
 /// How the player is looking at the world.
@@ -65,6 +66,10 @@ pub struct View {
     pub inspected: Option<u32>,
     /// The piece of the player's plant that is picked, as an index into the world's nodes.
     pub picked: Option<usize>,
+    /// The move that is about to be made with it. The scene shows where it would grow.
+    pub plan: Option<Move>,
+    /// The point of the grid that the mouse is over, as an index into the world's cells.
+    pub pointed: Option<usize>,
 }
 
 /// Sent once for everything that happened in a tick.

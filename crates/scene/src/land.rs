@@ -6,7 +6,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use world::World as Sim;
+use world::{World as Sim, soil};
 
 use crate::material::Palette;
 use crate::stage::Stage;
@@ -25,6 +25,8 @@ pub struct Land {
     pub height: Vec<f32>,
     pub table: Vec<f32>,
     pub rock: Vec<f32>,
+    /// Height of the open water in each column, where there is any.
+    pond: Vec<Option<f32>>,
     /// Shares of loam, sand and peat, blurred so that habitats blend.
     pub habitat: Vec<Vec3>,
     middle: f32,
@@ -59,6 +61,11 @@ impl Land {
             height: sim.height.clone(),
             table: sim.table.clone(),
             rock: sim.rock.clone(),
+            pond: (0..nx * nz).map(|c| {
+                let top = (0..sim.env.ny as usize).rev().find(|y| sim.kind[c + nx * nz * y] == soil::WATER)?;
+                let level = (top as f32 + 1.0) * sim.env.cell - 0.12;
+                (top as f32 * sim.env.cell > sim.height[c] - 0.3).then_some(level.max(sim.height[c] + 0.1))
+            }).collect(),
             habitat,
             middle: sim.height.iter().sum::<f32>() / sim.height.len() as f32,
             seed: sim.env.seed,
@@ -73,6 +80,12 @@ impl Land {
         let (tx, tz) = (fx - ix as f32, fz - iz as f32);
         let i = ix + iz * self.nx;
         [(i, (1.0 - tx) * (1.0 - tz)), (i + 1, tx * (1.0 - tz)), (i + self.nx, (1.0 - tx) * tz), (i + self.nx + 1, tx * tz)]
+    }
+
+    /// Height of the open water at a place, if there is any.
+    pub fn pond_at(&self, x: f32, z: f32) -> Option<f32> {
+        if self.beyond(x, z) > 0.0 { return None }
+        self.around(x, z).iter().filter_map(|&(i, _)| self.pond[i]).reduce(f32::min).filter(|level| *level > self.ground(x, z))
     }
 
     /// Metres past the edge of the world, 0 inside it.
@@ -171,13 +184,15 @@ fn ground_mesh(land: &Arc<Land>) -> Mesh {
     let (mut at, mut normals, mut colours, mut uvs) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for &z in &zs {
         for &x in &xs {
-            let y = land.ground(x, z);
+            let pond = land.pond_at(x, z);
+            let y = pond.unwrap_or_else(|| land.ground(x, z));
             at.push([x, y, z]);
-            normals.push(land.normal(x, z).to_array());
+            normals.push(if pond.is_some() { Vec3::Y } else { land.normal(x, z) }.to_array());
             let far = land.beyond(x, z);
             let pool: f32 = land.around(x, z).iter().map(|&(i, w)| (land.table[i] - land.height[i]).clamp(-1.0, 1.0) * w).sum();
             let habitat = land.habitat(x, z);
-            colours.push([habitat.x, habitat.y, habitat.z, if far > 0.0 { 0.0 } else { pool.max(0.0) }]);
+            let depth = if pond.is_some() { 2.0 } else if far > 0.0 { 0.0 } else { pool.max(0.0) };
+            colours.push([habitat.x, habitat.y, habitat.z, depth]);
             uvs.push([smooth(35.0, 110.0, far), 0.0]);
         }
     }

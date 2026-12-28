@@ -1,35 +1,107 @@
 //! Every description the player reads that depends on what is happening. All of it is plain functions, with tests.
 
-use world::{Habitat, cause, stage};
+use bevy::color::Color;
+use world::{Habitat, Refusal, cause, soil, stage};
 
-use crate::shape::Shape;
+use crate::{shape::Shape, style::{CARBON, NITROGEN, PHOSPHORUS, POTASSIUM, SUGAR, TEXT, WATER}};
 
-/// One growth setting, in the order of `world::Genes`.
-pub struct Setting {
+/// Something a plant earns and spends, in the order of `world::Amounts::to_array`.
+pub struct Currency {
     pub name: &'static str,
-    pub low: &'static str,
-    pub high: &'static str,
-    pub tip: &'static str,
+    pub short: &'static str,
+    pub color: Color,
+    /// Shown for each unit of the world, to avoid small fractions.
+    scale: f32,
 }
 
-pub const SETTINGS: [Setting; 8] = [
-    Setting { name: "Roots or shoots", low: "More shoots", high: "More roots",
-        tip: "How new growth is shared between roots and everything above ground. Roots find water and food. Shoots and leaves make sugar." },
-    Setting { name: "Wood or leaves", low: "More wood", high: "More leaves",
-        tip: "Wood makes the plant taller and wider. Leaves make sugar, but they lose water." },
-    Setting { name: "Root depth", low: "Spread out", high: "Go deep",
-        tip: "Whether new roots stay under the surface or head downwards. Which is right depends on where the water is in this soil." },
-    Setting { name: "Root forking", low: "Few, long", high: "Many, fine",
-        tip: "Many forks search nearby soil thoroughly. Few forks reach new soil sooner." },
-    Setting { name: "Crown shape", low: "Wide", high: "Tall",
-        tip: "A tall crown climbs out of its neighbours' shade. A wide one catches more light in the open." },
-    Setting { name: "Branching", low: "Sparse", high: "Dense",
-        tip: "How often a shoot forks. A dense crown has more places for leaves, but it shades itself." },
-    Setting { name: "Fruit", low: "Grow first", high: "Fruit first",
-        tip: "How much sugar an adult puts into fruit. Fruit carries the seeds you need to win. Young plants don't fruit." },
-    Setting { name: "Savings", low: "Spend", high: "Save",
-        tip: "How much sugar to keep back for dark days and drought. Saved sugar isn't growing." },
+pub const CURRENCIES: [Currency; 6] = [
+    Currency { name: "Sunlight", short: "sun", color: SUGAR, scale: 10.0 },
+    Currency { name: "Carbon dioxide", short: "CO₂", color: CARBON, scale: 10.0 },
+    Currency { name: "Water", short: "water", color: WATER, scale: 100.0 },
+    Currency { name: "Nitrogen", short: "N", color: NITROGEN, scale: 100.0 },
+    Currency { name: "Phosphorus", short: "P", color: PHOSPHORUS, scale: 100.0 },
+    Currency { name: "Potassium", short: "K", color: POTASSIUM, scale: 100.0 },
 ];
+
+/// An amount of a currency as the player reads it.
+pub fn amount(currency: usize, value: f32) -> String {
+    match value * CURRENCIES[currency].scale {
+        v if v >= 10_000.0 => format!("{:.0}k", v / 1000.0),
+        v if v >= 1000.0 => format!("{:.1}k", v / 1000.0),
+        v if v > 0.0 && v < 1.0 => "<1".into(),
+        v => format!("{v:.0}"),
+    }
+}
+
+pub fn node_title(is_root: bool, level: u32) -> String {
+    format!("{} node, level {level}", if is_root { "Root" } else { "Branch" })
+}
+
+pub fn node_line(forks: u32, level: u32, is_root: bool) -> String {
+    let what = if is_root { "root" } else { "branch" };
+    match forks {
+        0 if level >= world::MOST_LEVEL => "Every fork is taken, and it can't be upgraded further.".into(),
+        0 => format!("Every fork is taken. An upgrade makes room for one more {what}."),
+        1 => format!("One {what} can start here. Upgrade it first to split it."),
+        n => format!("Splits into {n}."),
+    }
+}
+
+/// Why a move can't be made.
+pub fn refusal(why: Refusal, is_root: bool) -> String {
+    match why {
+        Refusal::NotYours => "Only nodes of your own living plant can grow".into(),
+        Refusal::Growing => "It is still growing".into(),
+        Refusal::Full => "No free fork. Upgrade it first".into(),
+        Refusal::Blocked if is_root => "Rock or the surface is in the way. Try another angle".into(),
+        Refusal::Blocked => "The ground or a boulder is in the way. Try another angle".into(),
+        Refusal::MostLevel => "As good as it gets".into(),
+        Refusal::TooPoor(k) => format!("Not enough {} yet", CURRENCIES[k].name.to_lowercase()),
+        Refusal::WorldFull => "The forest is too full for more".into(),
+    }
+}
+
+/// What a material of the grid is called.
+pub fn ground_title(kind: u8, patch: bool) -> String {
+    match kind {
+        soil::NITRATE => "Nitrogen patch",
+        soil::PHOSPHATE => "Phosphorus patch",
+        soil::POTASH => "Potassium patch",
+        soil::WATER if patch => "Spring",
+        soil::WATER => "Water",
+        soil::SAND => "Sand",
+        soil::PEAT => "Peat",
+        soil::ROCK => "Rock",
+        soil::CLAY => "Clay",
+        soil::GRAVEL => "Gravel",
+        soil::AIR => "Air",
+        _ => "Loam",
+    }.into()
+}
+
+pub fn ground_color(kind: u8) -> Color {
+    match kind {
+        soil::NITRATE => NITROGEN,
+        soil::PHOSPHATE => PHOSPHORUS,
+        soil::POTASH => POTASSIUM,
+        soil::WATER => WATER,
+        _ => TEXT,
+    }
+}
+
+pub fn ground_note(kind: u8) -> &'static str {
+    match kind {
+        soil::NITRATE | soil::PHOSPHATE | soil::POTASH => "Send a root in and upgrade it there.",
+        soil::WATER => "It fills up again by itself.",
+        soil::SAND => "Water runs straight through it.",
+        soil::PEAT => "Always wet, and short of air.",
+        soil::ROCK => "No root gets through.",
+        soil::CLAY => "Holds water for a long time.",
+        soil::GRAVEL => "Dries out fast and holds little food.",
+        soil::AIR => "",
+        _ => "Holds some water and a little food.",
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Need {
@@ -37,9 +109,10 @@ pub enum Need {
     Water,
     Nitrogen,
     Phosphorus,
+    Potassium,
 }
 
-pub const NEEDS: [Need; 4] = [Need::Light, Need::Water, Need::Nitrogen, Need::Phosphorus];
+pub const NEEDS: [Need; 5] = [Need::Light, Need::Water, Need::Nitrogen, Need::Phosphorus, Need::Potassium];
 
 impl Need {
     pub fn name(self) -> &'static str {
@@ -48,20 +121,23 @@ impl Need {
             Need::Water => "Water",
             Need::Nitrogen => "Nitrogen",
             Need::Phosphorus => "Phosphorus",
+            Need::Potassium => "Potassium",
         }
     }
 
     fn remedy(self) -> &'static str {
         match self {
             Need::Light => "It needs leaves in brighter places.",
-            Need::Water => "It needs more roots where the soil is wet.",
-            Need::Nitrogen | Need::Phosphorus => "It needs more roots in rich soil.",
+            Need::Water => "It needs roots in wet soil or a spring.",
+            Need::Nitrogen => "Send a root into a pale green patch.",
+            Need::Phosphorus => "Send a root into a rusty orange patch.",
+            Need::Potassium => "Send a root into a pink patch.",
         }
     }
 }
 
 /// The need that holds the plant back most, or none when all are well met. `met` is in the order of `NEEDS`.
-pub fn limiting(met: [f32; 4]) -> Option<Need> {
+pub fn limiting(met: [f32; 5]) -> Option<Need> {
     let (i, &lowest) = met.iter().enumerate().min_by(|a, b| a.1.total_cmp(b.1))?;
     (lowest < 0.85).then_some(NEEDS[i])
 }
@@ -159,54 +235,57 @@ pub fn crown_habit(shape: &Shape) -> String {
 }
 
 /// One way in which two plants are built differently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aspect {
+    Depth,
+    Reach,
+    Height,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Difference {
-    /// Index into `SETTINGS`.
-    pub setting: usize,
-    /// The other plant has more of it.
-    pub more: bool,
-    pub much: bool,
-    /// How far apart they are, for sorting.
-    size: f32,
+    pub aspect: Aspect,
+    pub yours: f32,
+    pub theirs: f32,
 }
 
-/// Compares how two plants grow. The largest difference comes first. Measured shapes would mislead here, because
-/// a young plant doesn't look like an old one even when it grows the same way.
-pub fn compare(you: &[f32; 8], them: &[f32; 8]) -> Vec<Difference> {
-    let mut found: Vec<Difference> = you.iter().zip(them).enumerate()
-        .map(|(setting, (you, them))| Difference { setting, more: them > you, much: (them - you).abs() > 0.25, size: (them - you).abs() })
-        .filter(|d| d.size > 0.1)
-        .collect();
-    found.sort_by(|a, b| b.size.total_cmp(&a.size));
-    found
-}
-
-pub fn difference(d: &Difference) -> String {
-    let much = if d.much { "much " } else { "a bit " };
-    match (d.setting, d.more) {
-        (0, true) => format!("It puts {much}more of its growth into roots than you do."),
-        (0, false) => format!("It puts {much}more of its growth into shoots and leaves than you do."),
-        (1, true) => format!("It grows {much}more leaves on its wood than you do."),
-        (1, false) => format!("It grows {much}more wood under its leaves than you do."),
-        (2, true) => format!("It sends its roots {much}deeper than you do."),
-        (2, false) => format!("It keeps its roots {much}shallower and wider than you do."),
-        (3, true) => format!("Its roots fork {much}more often than yours."),
-        (3, false) => format!("Its roots fork {much}less and reach further than yours."),
-        (4, true) => format!("It grows {much}taller and narrower than you do."),
-        (4, false) => format!("It grows {much}wider for its height than you do."),
-        (5, true) => format!("Its shoots branch {much}more than yours."),
-        (5, false) => format!("Its shoots branch {much}less than yours."),
-        (6, true) => format!("It puts {much}more sugar into fruit than you do."),
-        (6, false) => format!("It puts {much}less sugar into fruit than you do."),
-        (_, true) => format!("It keeps {much}more sugar in store than you do."),
-        (_, false) => format!("It keeps {much}less sugar in store than you do."),
+impl Difference {
+    /// How many times larger one is than the other, as a logarithm.
+    fn size(&self) -> f32 {
+        ((self.theirs + 0.1) / (self.yours + 0.1)).ln().abs()
     }
 }
 
-/// Which slider moves the player's plant towards the other one, without saying how far.
-pub fn nudge(d: &Difference) -> String {
-    let s = &SETTINGS[d.setting];
-    format!("\"{}\" towards \"{}\"", s.name, if d.more { s.high } else { s.low })
+/// Compares two plants. Where the roots lie comes first, because that decides who lives.
+pub fn compare(you: &Shape, them: &Shape) -> Vec<Difference> {
+    let mut roots = [Difference { aspect: Aspect::Depth, yours: you.depth, theirs: them.depth }, Difference { aspect: Aspect::Reach, yours: you.reach, theirs: them.reach }];
+    roots.sort_by(|a, b| b.size().total_cmp(&a.size()));
+    roots.into_iter().chain([Difference { aspect: Aspect::Height, yours: you.height, theirs: them.height }]).filter(|d| d.size() > 0.3).collect()
+}
+
+fn far(m: f32) -> String {
+    if m < 1.0 { format!("{:.0} cm", m * 100.0) } else { format!("{m:.1} m") }
+}
+
+pub fn difference(d: &Difference) -> String {
+    let (yours, theirs) = (far(d.yours), far(d.theirs));
+    match d.aspect {
+        Aspect::Depth => format!("Its roots lie {theirs} deep on average. Yours lie {yours} deep. {}", nudge(d)),
+        Aspect::Reach => format!("Its roots reach {theirs} to the side on average. Yours reach {yours}. {}", nudge(d)),
+        Aspect::Height => format!("It is {theirs} tall, and you are {yours}. {}", nudge(d)),
+    }
+}
+
+/// What to do about a difference.
+pub fn nudge(d: &Difference) -> &'static str {
+    match (d.aspect, d.theirs > d.yours) {
+        (Aspect::Depth, true) => "Send yours down.",
+        (Aspect::Depth, false) => "Keep yours closer to the surface.",
+        (Aspect::Reach, true) => "Spread yours out.",
+        (Aspect::Reach, false) => "Keep yours closer to the stem.",
+        (Aspect::Height, true) => "Keep climbing.",
+        (Aspect::Height, false) => "Put more into roots and leaves instead of height.",
+    }
 }
 
 /// What the ground is like where a species lives, in one line that hints at its needs.
@@ -241,7 +320,7 @@ pub struct Vitals {
     /// Health lost in the last hour.
     pub loss: f32,
     pub sugar: f32,
-    pub met: [f32; 4],
+    pub met: [f32; 5],
     pub height: f32,
     pub wind: f32,
     /// Metres of root for each square metre of leaf.
@@ -260,7 +339,7 @@ pub fn danger(v: &Vitals) -> Option<Danger> {
             let advice = match limiting(v.met) {
                 Some(Need::Light) => "Too little light reaches its leaves to feed it.",
                 Some(Need::Water) => "Its leaves lack the water to make sugar.",
-                Some(_) => "Without enough nitrogen and phosphorus its leaves work slowly.",
+                Some(_) => "Without enough minerals its leaves work slowly.",
                 None => "It uses more sugar than its leaves make. It needs more leaves for its size.",
             };
             ("Your plant is starving", advice)
@@ -325,11 +404,16 @@ pub fn short_death(why: u32) -> &'static str {
 }
 
 /// One thing to try next time, from comparing the plant with adults of its kind.
-pub fn lesson(you: &[f32; 8], adults: Option<&[f32; 8]>, home: Habitat) -> String {
+pub fn lesson(you: &Shape, adults: Option<&Shape>, home: Habitat) -> String {
     let Some(them) = adults else { return habitat_lesson(home).into() };
+    let ways = |d: &Difference| match d.aspect {
+        Aspect::Depth => format!("The roots of mature trees of its kind lie {} deep on average, and yours lay {}.", far(d.theirs), far(d.yours)),
+        Aspect::Reach => format!("The roots of mature trees of its kind reach {} to the side on average, and yours reached {}.", far(d.theirs), far(d.yours)),
+        Aspect::Height => String::new(),
+    };
     match compare(you, them).first() {
-        Some(d) => format!("Look at a mature tree of its kind. {} Next time, move {}.", difference(d).replace("you do", "yours did").replace("than yours.", "than yours did."), nudge(d)),
-        None => "It grew the way the mature trees of its kind do. Try steering its roots to better soil, or its shoots to more light.".into(),
+        Some(d) if d.aspect != Aspect::Height => format!("{} {}", ways(d), nudge(d).replace("yours", "them")),
+        _ => "Its roots ran where the mature trees of its kind have theirs. Reach the mineral patches there sooner, and upgrade the roots inside them.".into(),
     }
 }
 
@@ -337,14 +421,14 @@ pub fn lesson(you: &[f32; 8], adults: Option<&[f32; 8]>, home: Habitat) -> Strin
 mod tests {
     use super::*;
 
-    const DEEP: Shape = Shape { root_slope: 1.5, root_share: 5.0, crown_slope: 3.0, bareness: 3.0, roots_formed: true, crown_formed: true };
-    const WIDE: Shape = Shape { root_slope: 0.25, ..DEEP };
+    const DEEP: Shape = Shape { root_slope: 1.5, root_share: 5.0, crown_slope: 3.0, bareness: 3.0, roots_formed: true, crown_formed: true, depth: 2.4, reach: 1.6, height: 6.0, length: 60.0 };
+    const WIDE: Shape = Shape { root_slope: 0.25, depth: 0.6, reach: 3.5, ..DEEP };
 
     #[test]
     fn the_lowest_need_limits() {
-        assert_eq!(limiting([0.9, 0.3, 0.6, 1.0]), Some(Need::Water));
-        assert_eq!(limiting([0.4, 0.5, 0.6, 1.0]), Some(Need::Light));
-        assert_eq!(limiting([0.9, 0.95, 1.0, 0.88]), None);
+        assert_eq!(limiting([0.9, 0.3, 0.6, 1.0, 1.0]), Some(Need::Water));
+        assert_eq!(limiting([0.4, 0.5, 0.6, 1.0, 1.0]), Some(Need::Light));
+        assert_eq!(limiting([0.9, 0.95, 1.0, 0.88, 0.9]), None);
         assert!(limiting_text(Some(Need::Phosphorus)).contains("phosphorus"));
     }
 
@@ -357,37 +441,35 @@ mod tests {
     }
 
     #[test]
-    fn comparison_names_the_largest_difference_first() {
-        let (mut you, mut them) = ([0.5; 8], [0.5; 8]);
-        (you[2], them[2], them[0]) = (0.2, 0.7, 0.65);
-        let found = compare(&you, &them);
-        assert_eq!((found[0].setting, found[0].more, found[0].much), (2, true, true));
-        assert_eq!(found[1].setting, 0);
-        assert_eq!(difference(&found[0]), "It sends its roots much deeper than you do.");
-        assert_eq!(nudge(&found[0]), "\"Root depth\" towards \"Go deep\"");
-    }
-
-    #[test]
-    fn plants_that_grow_alike_show_no_difference() {
-        assert!(compare(&[0.5; 8], &[0.55; 8]).is_empty());
+    fn comparison_puts_the_roots_first() {
+        let found = compare(&Shape { height: 0.5, ..WIDE }, &DEEP);
+        assert_eq!(found.iter().map(|d| d.aspect).collect::<Vec<_>>(), [Aspect::Depth, Aspect::Reach, Aspect::Height]);
+        assert_eq!(difference(&found[0]), "Its roots lie 2.4 m deep on average. Yours lie 60 cm deep. Send yours down.");
+        assert!(compare(&DEEP, &DEEP).is_empty());
     }
 
     #[test]
     fn the_lesson_follows_the_comparison() {
-        let mut wide = [0.5; 8];
-        wide[2] = 0.1;
-        assert!(lesson(&[0.5; 8], Some(&wide), Habitat::Sand).contains("shallower"));
-        assert!(lesson(&wide, Some(&wide), Habitat::Sand).contains("grew the way"));
-        assert!(lesson(&wide, None, Habitat::Sand).contains("Rock"));
+        assert!(lesson(&DEEP, Some(&WIDE), Habitat::Sand).contains("closer to the surface"));
+        assert!(lesson(&WIDE, Some(&WIDE), Habitat::Sand).contains("ran where"));
+        assert!(lesson(&WIDE, None, Habitat::Sand).contains("Rock"));
+    }
+
+    #[test]
+    fn amounts_are_whole_numbers() {
+        assert_eq!(amount(0, 1.24), "12");
+        assert_eq!(amount(3, 0.004), "<1");
+        assert_eq!(amount(2, 0.0), "0");
+        assert_eq!(amount(2, 180.0), "18k");
     }
 
     #[test]
     fn danger_names_the_reason_and_the_time_left() {
-        let fine = Vitals { health: 1.0, loss: 0.0, sugar: 5.0, met: [1.0; 4], height: 1.0, wind: 3.0, root_share: 5.0 };
+        let fine = Vitals { health: 1.0, loss: 0.0, sugar: 5.0, met: [1.0; 5], height: 1.0, wind: 3.0, root_share: 5.0 };
         assert_eq!(danger(&fine), None);
-        let dry = danger(&Vitals { health: 0.4, loss: 0.01, met: [1.0, 0.0, 1.0, 1.0], ..fine }).unwrap();
+        let dry = danger(&Vitals { health: 0.4, loss: 0.01, met: [1.0, 0.0, 1.0, 1.0, 1.0], ..fine }).unwrap();
         assert!(dry.urgent && dry.title.contains("drying out") && dry.title.contains("40 hours"));
-        let shaded = danger(&Vitals { health: 0.8, loss: 0.008, sugar: 0.0, met: [0.2, 1.0, 1.0, 1.0], ..fine }).unwrap();
+        let shaded = danger(&Vitals { health: 0.8, loss: 0.008, sugar: 0.0, met: [0.2, 1.0, 1.0, 1.0, 1.0], ..fine }).unwrap();
         assert!(!shaded.urgent && shaded.advice.contains("light"));
         assert!(danger(&Vitals { wind: 12.0, height: 5.0, root_share: 2.0, ..fine }).unwrap().title.contains("Storm"));
     }

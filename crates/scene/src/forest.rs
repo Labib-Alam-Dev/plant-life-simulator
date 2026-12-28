@@ -343,7 +343,7 @@ fn pose(
         };
         let species = slot.species as usize;
         paint(slot.wood.0, if plant.stage == stage::DEAD { &palette.deadwood } else { &palette.bark[species] }, None);
-        let roots = if mine { &palette.own_roots } else if inspected { &palette.inspected_roots } else { &palette.roots };
+        let roots = if mine { &palette.own_roots } else { &palette.roots };
         paint(slot.roots.0, roots, Some(view.underground && slot.below.print.is_some()));
     }
 }

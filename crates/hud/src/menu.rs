@@ -217,9 +217,9 @@ pub fn how_to_page(parent: &mut ChildSpawnerCommands) {
                 for (head, body) in [
                     ("The goal", goal.as_str()),
                     ("Learn from old trees", "Each kind of tree has a way of growing that suits its soil. The mature trees around you already do it. Fly to one of your kind, look at it underground, and read how it differs from you."),
-                    ("Then grow like it", "The sliders on the left decide how new growth is shared out. Old growth stays as it is, so change course early."),
-                    ("Stay alive", "Leaves make sugar in daylight. Roots bring water and food. The need that is met least slows everything down."),
-                    ("Shape it by hand", "Click a piece of your plant to grow a branch or root there, or to cut it off. Hold Shift and click to point new growth somewhere."),
+                    ("Then grow like it", "You start with one branch node and one root node. Click a node to extend it, to upgrade it, or to split it at the angle you choose. Shape your roots like theirs."),
+                    ("Earn and spend", "Leaves catch sunlight and carbon dioxide. Roots bring in water, nitrogen, phosphorus and potassium. Every move costs some of them. Leaves and fruit grow by themselves."),
+                    ("Find the patches", "Minerals lie in coloured patches and water in springs. Rest the mouse on one underground to see how much it holds."),
                 ] {
                     left.spawn((column(1.0), Pickable::IGNORE)).with_children(|one| {
                         one.spawn(bold(head, 15.0, LEAF));
@@ -243,19 +243,22 @@ pub fn how_to_page(parent: &mut ChildSpawnerCommands) {
     });
 }
 
-const KEYS: [(&str, &str); 19] = [
+const KEYS: [(&str, &str); 22] = [
     ("Right drag", "Look around"),
     ("Middle drag, WASD", "Move the camera"),
     ("Wheel, Q, E", "Move closer or further away"),
     ("F", "Go back to your plant"),
-    ("Click", "Pick a piece, or inspect a wild plant"),
-    ("Shift + click", "Steer new growth to that place"),
+    ("Click", "Pick a node, or inspect a wild plant"),
     ("Tab", "Look underground"),
     ("O", "Next soil colouring"),
     ("V", "Find a mature tree of your kind"),
-    ("G", "Grow at the picked piece"),
-    ("X", "Cut the picked piece off"),
-    ("C", "Stop steering"),
+    ("G", "Extend the picked node"),
+    ("B", "Split it"),
+    ("U", "Upgrade it"),
+    ("[ and ]", "Angle of new growth"),
+    (", and .", "Turn it around the node"),
+    ("N", "Pick your next end"),
+    ("X", "Cut it off"),
     ("Space", "Pause"),
     ("1 to 5", "Speed of time"),
     ("M", "Sound on or off"),

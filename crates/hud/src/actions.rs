@@ -34,12 +34,18 @@ pub enum Action {
     NextOverlay,
     Mute,
 
-    Grow,
+    Extend,
+    Split,
+    Upgrade,
+    /// Turn new growth, in steps.
+    Lean(i32),
+    Turn(i32),
+    /// Picks the next end of the player's plant.
+    NextEnd,
     Cut,
     ConfirmCut,
     KeepPiece,
     Unpick,
-    StopSteering,
 
     FindTeacher,
     FlyToInspected,
@@ -69,7 +75,7 @@ fn press(pressed: On<Activate>, buttons: Query<&Action>, mut actions: MessageWri
 }
 
 /// Keys that work while playing, with what the "How to play" page says about them.
-pub const PLAY_KEYS: [(KeyCode, Action); 14] = [
+pub const PLAY_KEYS: [(KeyCode, Action); 20] = [
     (KeyCode::Space, Action::Pause),
     (KeyCode::Digit1, Action::Speed(0)),
     (KeyCode::Digit2, Action::Speed(1)),
@@ -78,9 +84,15 @@ pub const PLAY_KEYS: [(KeyCode, Action); 14] = [
     (KeyCode::Digit5, Action::Speed(4)),
     (KeyCode::Tab, Action::Underground),
     (KeyCode::KeyO, Action::NextOverlay),
-    (KeyCode::KeyG, Action::Grow),
+    (KeyCode::KeyG, Action::Extend),
+    (KeyCode::KeyB, Action::Split),
+    (KeyCode::KeyU, Action::Upgrade),
+    (KeyCode::BracketLeft, Action::Lean(-1)),
+    (KeyCode::BracketRight, Action::Lean(1)),
+    (KeyCode::Comma, Action::Turn(-1)),
+    (KeyCode::Period, Action::Turn(1)),
     (KeyCode::KeyX, Action::Cut),
-    (KeyCode::KeyC, Action::StopSteering),
+    (KeyCode::KeyN, Action::NextEnd),
     (KeyCode::KeyV, Action::FindTeacher),
     (KeyCode::KeyH, Action::Open(Page::HowTo)),
     (KeyCode::Escape, Action::Open(Page::Pause)),
@@ -150,7 +162,8 @@ fn apply(mut actions: MessageReader<Action>, mut clock: ResMut<Clock>, mut view:
                         Overlay::Soil => Overlay::Water,
                         Overlay::Water => Overlay::Nitrogen,
                         Overlay::Nitrogen => Overlay::Phosphorus,
-                        Overlay::Phosphorus => Overlay::Soil,
+                        Overlay::Phosphorus => Overlay::Potassium,
+                        Overlay::Potassium => Overlay::Soil,
                     };
                 }
                 view.underground = true;

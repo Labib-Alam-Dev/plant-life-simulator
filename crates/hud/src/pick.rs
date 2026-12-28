@@ -1,25 +1,33 @@
-//! Clicking on plants: picking pieces of your own, inspecting others, and steering growth.
+//! Clicking on plants: picking nodes of your own and buying growth for them, and inspecting others.
 
-use bevy::{picking::hover::HoverMap, picking::PickingSystems, prelude::*, window::PrimaryWindow};
+use bevy::{picking::hover::{HoverMap, Hovered}, picking::PickingSystems, prelude::*, window::PrimaryWindow};
 use session::{Game, Notice, Screen, View};
-use world::{Plant, World};
+use world::{Move, NONE, World, part};
 
 use crate::{
     actions::{Acting, Action},
-    link::{self, CameraFocus, PointerOnPanel, SceneCamera},
+    growth,
+    link::{self, CameraFocus, Cut, PointerOnPanel, SceneCamera},
     pages::Pages,
-    shape,
+    shape, words,
 };
 
 /// Cuts that take more than this share of the leaves or roots ask first.
 const LARGE_CUT: f32 = 0.15;
-const STEER_SHOOTS: u32 = 1;
-const STEER_ROOTS: u32 = 2;
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct Picking {
     /// A large cut waits for a yes.
     pub confirm: bool,
+    /// Where new growth goes: away from the node's direction and around it, in radians.
+    pub angle: f32,
+    pub turn: f32,
+}
+
+impl Default for Picking {
+    fn default() -> Self {
+        Self { confirm: false, angle: 40f32.to_radians(), turn: 0.0 }
+    }
 }
 
 pub struct PickPlugin;
@@ -29,7 +37,7 @@ impl Plugin for PickPlugin {
         let playing = in_state(Screen::Playing).and_then(resource_exists::<Game>);
         app.init_resource::<Picking>()
             .add_systems(PreUpdate, watch_pointer.after(PickingSystems::Hover))
-            .add_systems(Update, (click, act).chain().after(Acting).run_if(playing));
+            .add_systems(Update, (click, act, plan, point_at_ground).chain().after(Acting).before(crate::facts::gather).run_if(playing));
     }
 }
 
@@ -40,25 +48,18 @@ fn watch_pointer(hover: Res<HoverMap>, nodes: Query<(), With<Node>>, mut on_pane
 
 fn click(
     mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
     on_panel: Res<PointerOnPanel>,
     pages: Res<Pages>,
     window: Single<&Window, With<PrimaryWindow>>,
     eye: Single<(&Camera, &GlobalTransform), With<SceneCamera>>,
-    mut game: ResMut<Game>,
+    game: Res<Game>,
     mut view: ResMut<View>,
     mut picking: ResMut<Picking>,
-    mut notices: MessageWriter<Notice>,
 ) {
     if !mouse.just_pressed(MouseButton::Left) || on_panel.0 || pages.is_open() { return }
     let (camera, transform) = *eye;
     let Some(ray) = window.cursor_position().and_then(|at| camera.viewport_to_world(transform, at).ok()) else { return };
 
-    if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
-        let steered = steer(&mut game, ray, view.underground);
-        notices.write(Notice(steered.into()));
-        return;
-    }
     picking.confirm = false;
     let world = &game.world;
     match link::piece_at(&game, ray, view.underground) {
@@ -71,42 +72,45 @@ fn click(
     }
 }
 
-/// Points the player's shoots or roots at a clicked place, and says what happened.
-fn steer(game: &mut ResMut<Game>, ray: Ray3d, underground: bool) -> &'static str {
-    let world = &game.world;
-    let Some(me) = world.player().filter(|p| p.is_alive()) else { return "There is nothing to steer yet" };
-    let Some(at) = steer_point(game, me, ray, underground) else { return "That is too far from your plant" };
-    let below = at.y < world.ground(at.x, at.z);
-    let me = game.world.player_mut().expect("it was alive above");
-    if below {
-        me.aim |= STEER_ROOTS;
-        (me.root_aim_x, me.root_aim_y, me.root_aim_z) = (at.x, at.y, at.z);
-        "New roots will head for your mark"
-    } else {
-        me.aim |= STEER_SHOOTS;
-        (me.shoot_aim_x, me.shoot_aim_y, me.shoot_aim_z) = (at.x, at.y, at.z);
-        "New shoots will head for your mark"
-    }
+/// Shows in the scene where the next move would grow: the one whose button is under the mouse, or else the likeliest.
+fn plan(game: Res<Game>, picking: Res<Picking>, buttons: Query<(&Action, &Hovered)>, mut view: ResMut<View>) {
+    let (angle, turn) = (picking.angle, picking.turn);
+    let over = buttons.iter().find(|(action, hovered)| hovered.get() && matches!(action, Action::Extend | Action::Split)).map(|(action, _)| *action);
+    let now = view.picked.filter(|&node| node < game.world.live_nodes().len()).and_then(|node| match (over, game.world.free_forks(node)) {
+        (_, 0) => None,
+        (Some(Action::Extend), _) | (None, 1) => Some(Move::Extend { angle, turn }),
+        _ => Some(Move::Split { angle, turn }),
+    });
+    if view.plan != now { view.plan = now }
 }
 
-/// A click gives a line and not a point. Take where it passes the plant, or else where it meets the ground.
-fn steer_point(game: &Game, me: &Plant, ray: Ray3d, underground: bool) -> Option<Vec3> {
-    let world = &game.world;
-    let base = Vec3::new(me.x, me.y, me.z);
-    let reach = 6.0 + me.spread.max(me.root_spread);
-    let flat = Vec3::new(ray.direction.x, 0.0, ray.direction.z);
-    let land = link::ground_point(game, ray);
-    // Seen from above, the upright plane through the plant is almost edge on.
-    if flat.length() > 0.35 {
-        let facing = flat.normalize();
-        let t = (base - ray.origin).dot(facing) / ray.direction.dot(facing);
-        let at = ray.get_point(t);
-        let below = at.y < world.ground(at.x, at.z);
-        let hidden = !underground && (below || land.is_some_and(|l| l.distance(ray.origin) < t));
-        if t > 0.0 && !hidden && at.distance(base) < reach + me.height { return Some(at) }
-    }
-    let at = land? + Vec3::Y * 0.5;
-    (at.distance(base) < reach + 4.0).then_some(at)
+fn point_at_ground(
+    mouse: Res<ButtonInput<MouseButton>>,
+    on_panel: Res<PointerOnPanel>,
+    pages: Res<Pages>,
+    cut: Option<Res<Cut>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    eye: Single<(&Camera, &GlobalTransform), With<SceneCamera>>,
+    game: Res<Game>,
+    mut view: ResMut<View>,
+) {
+    let busy = on_panel.0 || pages.is_open() || !view.underground || mouse.any_pressed([MouseButton::Right, MouseButton::Middle]);
+    let (camera, transform) = *eye;
+    let now = cut.filter(|_| !busy).and_then(|cut| {
+        let ray = window.cursor_position().and_then(|at| camera.viewport_to_world(transform, at).ok())?;
+        link::grid_cell(&game, &cut, ray)
+    });
+    if view.pointed != now { view.pointed = now }
+}
+
+/// The next node of the player's plant that nothing grows out of: a root underground, or else a branch.
+fn next_end(world: &World, seen: Option<usize>, underground: bool) -> Option<usize> {
+    let kind = if underground { part::ROOT } else { part::SHOOT };
+    let nodes = world.live_nodes();
+    let mut ends: Vec<bool> = nodes.iter().map(|n| n.plant == world.env.player && n.kind == kind).collect();
+    for n in nodes.iter().filter(|n| n.kind != part::REMOVED && n.parent != NONE) { ends[n.parent as usize] = false }
+    let from = seen.map_or(0, |i| i + 1);
+    (from..ends.len()).chain(0..from).find(|&i| ends[i])
 }
 
 fn act(
@@ -119,21 +123,38 @@ fn act(
 ) {
     for action in actions.read() {
         match *action {
-            Action::Grow => match view.picked {
-                None => { notices.write(Notice("Click a piece of your plant first".into())); }
+            Action::Extend | Action::Split | Action::Upgrade => match view.picked {
+                None => { notices.write(Notice("Click a node of your plant first".into())); }
                 Some(node) => {
-                    let said = if game.world.nodes[node].tip == 1 {
-                        "It is already growing there"
-                    } else if game.world.wake_bud(node) {
-                        "A new shoot or root will grow there"
-                    } else {
-                        "Nothing can grow there"
+                    let (angle, turn) = (picking.angle, picking.turn);
+                    let what = match action {
+                        Action::Extend => Move::Extend { angle, turn },
+                        Action::Split => Move::Split { angle, turn },
+                        _ => Move::Upgrade,
                     };
-                    notices.write(Notice(said.into()));
+                    let old = game.world.env.node_count as usize;
+                    let is_root = game.world.nodes[node].kind == part::ROOT;
+                    match game.world.order(node, what) {
+                        Ok(()) => {
+                            // The scene redraws plants when this changes, and the game may be paused.
+                            game.revision += 1;
+                            if matches!(what, Move::Extend { .. }) { view.picked = Some(old) }
+                        }
+                        Err(why) => { notices.write(Notice(words::refusal(why, is_root))); }
+                    }
                 }
             },
+            Action::Lean(steps) => picking.angle = (picking.angle + steps as f32 * 10f32.to_radians()).clamp(0.0, growth::WIDEST),
+            Action::Turn(steps) => picking.turn = (picking.turn + steps as f32 * 15f32.to_radians()).rem_euclid(std::f32::consts::TAU),
+            Action::NextEnd => {
+                view.picked = next_end(&game.world, view.picked, view.underground);
+                if let Some(n) = view.picked.map(|i| game.world.nodes[i]) {
+                    let near = camera.to_distance.min(5.0);
+                    camera.fly_to(Vec3::new(n.x, n.y, n.z), near);
+                }
+            }
             Action::Cut => match view.picked {
-                None => { notices.write(Notice("Click a piece of your plant first".into())); }
+                None => { notices.write(Notice("Click a node of your plant first".into())); }
                 Some(node) if shape::cut(&game.world, node).share > LARGE_CUT && !picking.confirm => picking.confirm = true,
                 Some(node) => cut(&mut game, &mut view, &mut picking, node, &mut notices),
             },
@@ -143,10 +164,6 @@ fn act(
                 view.picked = None;
                 picking.confirm = false;
             }
-            Action::StopSteering => if let Some(me) = game.world.player_mut() && me.aim != 0 {
-                me.aim = 0;
-                notices.write(Notice("Your plant grows its own way again".into()));
-            },
             Action::FindTeacher => {
                 match next_teacher(&game.world, view.inspected) {
                     Some(id) => {

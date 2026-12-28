@@ -53,7 +53,7 @@ fn spawn(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 });
                 middle.spawn((column(8.0), Pickable::IGNORE)).with_children(|low| {
                     feed::spot(low);
-                    piece_bar(low);
+                    cut_bar(low);
                 });
             });
             let right = Node { width: px(RIGHT_WIDTH), flex_shrink: 0.0, justify_content: JustifyContent::SpaceBetween, ..column(8.0) };
@@ -185,24 +185,11 @@ fn plant_panel(parent: &mut ChildSpawnerCommands) {
             }, BODY, MUTED));
         });
         meter(panel, "Health", LEAF, |f| f.me.health);
+        growth::wallet(panel);
         panel.spawn((
-            Node { justify_content: JustifyContent::SpaceBetween, ..row(8.0) },
-            bevy::picking::hover::Hovered::default(),
-            Tip("Leaves make sugar in daylight. Growth and every living part use it, so some loss at night is normal."),
-        )).with_children(|line| {
-            line.spawn(live_text(|f| format!("Sugar {:.1}", f.me.sugar), BODY, SUGAR));
-            line.spawn((
-                live_text(|f| sugar_change(f.me.income - f.me.upkeep), BODY, TEXT),
-                LiveColor(|f| if f.me.income < f.me.upkeep { WARN } else { LEAF }),
-            ));
-        });
-        panel.spawn((column(3.0), bevy::picking::hover::Hovered::default(), Tip("How well each need is met. The lowest one slows all growth.")))
-            .with_children(|needs| {
-                meter(needs, "Light", SUGAR, |f| f.me.light_ok);
-                meter(needs, "Water", WATER, |f| f.me.water_ok);
-                meter(needs, "Nitrogen", NITROGEN, |f| f.me.nitrogen_ok);
-                meter(needs, "Phosphorus", PHOSPHORUS, |f| f.me.phosphorus_ok);
-            });
+            live_text(|f| format!("Sunlight {}", change(f.me.income - f.me.upkeep)), SMALL, TEXT),
+            LiveColor(|f| if f.me.income < f.me.upkeep { WARN } else { LEAF }),
+        ));
         panel.spawn((
             live_text(|f| if f.me.stage == stage::SEED {
                 "Waiting to sprout. A seed needs a day of warmth first.".into()
@@ -236,9 +223,11 @@ pub fn metres(m: f32) -> String {
     if m < 1.0 { format!("{:.0} cm", m * 100.0) } else { format!("{m:.1} m") }
 }
 
-fn sugar_change(net: f32) -> String {
-    if net.abs() < 0.005 { return "steady".into() }
-    format!("{}{:.2} an hour", if net > 0.0 { "+" } else { "−" }, net.abs())
+/// Sunlight won or lost in an hour, in the units of the wallet.
+fn change(net: f32) -> String {
+    let net = net * 10.0;
+    if net.abs() < 0.05 { return "steady".into() }
+    format!("{}{:.1} an hour", if net > 0.0 { "+" } else { "−" }, net.abs())
 }
 
 fn danger_banner(parent: &mut ChildSpawnerCommands) {
@@ -252,37 +241,15 @@ fn danger_banner(parent: &mut ChildSpawnerCommands) {
     });
 }
 
-/// What can be done with the picked piece, and how steering works while nothing is picked.
-fn piece_bar(parent: &mut ChildSpawnerCommands) {
+/// Asks before a large cut.
+fn cut_bar(parent: &mut ChildSpawnerCommands) {
     let node = Node { align_self: AlignSelf::Center, justify_content: JustifyContent::Center, flex_wrap: FlexWrap::Wrap, row_gap: px(6), ..row(8.0) };
-    parent.spawn((padded(node), ShowIf(|f| f.me.is_alive()))).with_children(|bar| {
-        bar.spawn((
-            live_text(|f| match f.picked {
-                None if f.underground => "Click your plant to pick a piece. Shift + click steers roots or shoots.".into(),
-                None => "Click your plant to pick a piece. Shift + click steers new shoots.".into(),
-                Some(p) if f.confirm_cut => format!(
-                    "This takes off {:.0}% of your {}.", p.cut.share * 100.0, if p.is_root { "roots" } else { "leaves" },
-                ),
-                Some(p) if p.is_root => format!("Root picked, {} from here on", words::count(p.cut.pieces, "piece", "pieces")),
-                Some(p) => format!("Shoot picked, {:.1} m² of leaves from here on", p.leaf_beyond),
-            }, BODY, TEXT),
-            LiveColor(|f| if f.confirm_cut { WARN } else { TEXT }),
-        ));
-        let choices = |f: &Facts| f.picked.is_some() && !f.confirm_cut;
-        bar.spawn((button(Action::Grow, false), ShowIf(choices), DisabledIf(|f| f.picked.is_none_or(|p| p.growing)),
-            Tip("Wakes a bud, so that a new shoot or root starts here (G)")))
-            .with_child(live_bold(|f| match f.picked {
-                Some(p) if p.growing => "Already growing".into(),
-                Some(p) if p.is_root => "Grow a root here".into(),
-                _ => "Grow a branch here".into(),
-            }, BODY, TEXT));
-        text_button(bar, "Cut off", Action::Cut, false)
-            .insert((ShowIf(choices), DisabledIf(|f| f.picked.is_none_or(|p| p.is_base)), Tip("Removes this piece and everything beyond it (X)")));
-        text_button(bar, "Let go", Action::Unpick, false).insert(ShowIf(choices));
-        text_button(bar, "Cut it off", Action::ConfirmCut, false).insert(ShowIf(|f| f.confirm_cut));
-        text_button(bar, "Keep it", Action::KeepPiece, true).insert(ShowIf(|f| f.confirm_cut));
-        text_button(bar, "Stop steering", Action::StopSteering, false)
-            .insert((ShowIf(|f| f.me.aim != 0 && !f.confirm_cut), Tip("Lets your plant grow its own way again (C)")));
+    parent.spawn((padded(node), ShowIf(|f| f.confirm_cut && f.picked.is_some()))).with_children(|bar| {
+        bar.spawn(live_text(|f| f.picked.as_ref().map(|p| {
+            format!("This takes off {:.0}% of your {}.", p.cut.share * 100.0, if p.is_root { "roots" } else { "leaves" })
+        }).unwrap_or_default(), BODY, WARN));
+        text_button(bar, "Cut it off", Action::ConfirmCut, false);
+        text_button(bar, "Keep it", Action::KeepPiece, true);
     });
 }
 
@@ -291,26 +258,31 @@ fn view_panel(parent: &mut ChildSpawnerCommands) {
         panel.spawn((button(Action::Underground, false), ChosenIf(|f| f.underground), Tip("Cuts the ground away to show roots (Tab)")))
             .with_child(live_bold(|f| if f.underground { "Back above ground" } else { "Look underground" }.into(), BODY, TEXT));
         panel.spawn((Node { justify_content: JustifyContent::SpaceBetween, ..row(4.0) }, Pickable::IGNORE)).with_children(|line| {
-            let kinds: [(&str, Overlay, fn(&Facts) -> bool); 4] = [
+            let kinds: [(&str, Overlay, fn(&Facts) -> bool); 5] = [
                 ("Soil", Overlay::Soil, |f| shows(f, Overlay::Soil)),
                 ("Water", Overlay::Water, |f| shows(f, Overlay::Water)),
-                ("Nitrogen", Overlay::Nitrogen, |f| shows(f, Overlay::Nitrogen)),
-                ("Phosphorus", Overlay::Phosphorus, |f| shows(f, Overlay::Phosphorus)),
+                ("N", Overlay::Nitrogen, |f| shows(f, Overlay::Nitrogen)),
+                ("P", Overlay::Phosphorus, |f| shows(f, Overlay::Phosphorus)),
+                ("K", Overlay::Potassium, |f| shows(f, Overlay::Potassium)),
             ];
             for (name, overlay, chosen) in kinds {
                 let mut made = line.spawn((button(Action::Show(overlay), false), ChosenIf(chosen), Tip("What the soil is coloured by (O for the next one)")));
-                made.entry::<Node>().and_modify(|mut node| node.padding = UiRect::axes(px(6), px(4)));
+                made.entry::<Node>().and_modify(|mut node| {
+                    node.padding = UiRect::axes(px(6), px(4));
+                    node.flex_grow = 1.0;
+                });
                 made.with_child(bold(name, SMALL, TEXT));
             }
         });
-        let legends: [(Overlay, fn(&Facts) -> bool); 4] = [
+        let legends: [(Overlay, fn(&Facts) -> bool); 5] = [
             (Overlay::Soil, |f| shows(f, Overlay::Soil)),
             (Overlay::Water, |f| shows(f, Overlay::Water)),
             (Overlay::Nitrogen, |f| shows(f, Overlay::Nitrogen)),
             (Overlay::Phosphorus, |f| shows(f, Overlay::Phosphorus)),
+            (Overlay::Potassium, |f| shows(f, Overlay::Potassium)),
         ];
         for (overlay, shown) in legends {
-            panel.spawn((row(8.0), ShowIf(shown), Pickable::IGNORE)).with_children(|line| legend(line, overlay));
+            panel.spawn((Node { flex_wrap: FlexWrap::Wrap, row_gap: px(3), ..row(8.0) }, ShowIf(shown), Pickable::IGNORE)).with_children(|line| legend(line, overlay));
         }
     });
 }
@@ -322,11 +294,13 @@ fn shows(f: &Facts, overlay: Overlay) -> bool {
 fn legend(line: &mut ChildSpawnerCommands, overlay: Overlay) {
     if overlay == Overlay::Soil {
         for (name, color) in link::SOIL_COLORS {
+            line.spawn((row(4.0), Pickable::IGNORE)).with_children(|line| {
             line.spawn((
                 Node { width: px(12), height: px(12), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(3)), ..default() },
                 BackgroundColor(color), BorderColor::all(MUTED), Pickable::IGNORE,
             ));
             line.spawn(text(name, SMALL, MUTED));
+            });
         }
         return;
     }
@@ -349,8 +323,8 @@ mod tests {
     fn numbers_read_well() {
         assert_eq!(metres(0.42), "42 cm");
         assert_eq!(metres(3.21), "3.2 m");
-        assert_eq!(sugar_change(0.0), "steady");
-        assert_eq!(sugar_change(-0.5), "−0.50 an hour");
+        assert_eq!(change(0.0), "steady");
+        assert_eq!(change(-0.5), "−5.0 an hour");
         assert_eq!(capital("sapling"), "Sapling");
     }
 }

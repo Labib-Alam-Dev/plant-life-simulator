@@ -4,8 +4,8 @@
 //!
 //! Options: `size=960x540`, `seed=1`, `world=full|small|menu`, `plays=oak|pine|birch` (the player's species), `days=0` (days
 //! to live before the picture), `hour=12`, `view=player|oak|pine|birch|wide`, `dist=`, `yaw=`, `pitch=`, `lift=` (metres
-//! added to the focus), `rain=0..1`, `wind=` (metres a second), `under=soil|water|nitrogen|phosphorus`, `mark=1` (shows the
-//! picked piece and steering targets), `frames=` (extra frames to wait), `speed=0..4` (lets the world live on during those
+//! added to the focus), `rain=0..1`, `wind=` (metres a second), `under=soil|water|nitrogen|phosphorus|potassium`, `mark=1` (shows the
+//! picked piece and where it would grow), `frames=` (extra frames to wait), `speed=0..4` (lets the world live on during those
 //! frames, and prints how long the game's own work took in each), `blind=1` (draws only the last few frames, for true times).
 //! Grown worlds are kept in `/tmp/scene-cache`, so later pictures are quick. Delete it after changing the simulation.
 
@@ -23,7 +23,7 @@ use bevy::window::ExitCondition;
 use bevy::winit::WinitPlugin;
 use scene::{CameraFocus, Cover, Forest, SceneCamera, ScenePlugin};
 use session::{Clock, Game, Overlay, Screen, SessionPlugin, View};
-use world::{DAY, Outcome, Size, World as Sim, part, stage};
+use world::{trial::Bot, DAY, Move, Outcome, Size, World as Sim, part, stage};
 
 #[derive(Resource)]
 struct Options {
@@ -66,7 +66,12 @@ fn grown_world(options: &Options) -> Sim {
     let start = Instant::now();
     let kind = species(plays).expect("plays= takes oak, pine or birch");
     let mut world = Sim::new_game(seed, kind, if small { Size::SMALL } else { Size::FULL }, |_| true).unwrap();
-    for _ in 0..days * DAY { world.tick() }
+    // The computer player grows the plant, by the same moves as a person.
+    let mut bot = Bot::new(world::species()[kind as usize].genes, seed);
+    for _ in 0..days * DAY {
+        world.tick();
+        bot.play(&mut world);
+    }
     println!("grew a world in {:.0?}", start.elapsed());
     if let Err(e) = world.save(&cache) { println!("couldn't keep it: {e}") }
     world
@@ -103,6 +108,7 @@ fn main() {
                 "water" => Overlay::Water,
                 "nitrogen" => Overlay::Nitrogen,
                 "phosphorus" => Overlay::Phosphorus,
+                "potassium" => Overlay::Potassium,
                 _ => Overlay::Soil,
             };
             // The nearest grown tree of the player's kind, to learn from.
@@ -118,11 +124,7 @@ fn main() {
         if options.words.contains_key("mark") {
             let kind = if view.underground { part::ROOT } else { part::SHOOT };
             view.picked = world.live_nodes().iter().rposition(|n| n.plant == player && n.kind == kind);
-            let me = &mut world.plants[player as usize];
-            let tall = me.height.max(0.3);
-            me.aim = 3;
-            (me.shoot_aim_x, me.shoot_aim_y, me.shoot_aim_z) = (me.x + tall * 0.6, me.y + tall * 1.5, me.z + tall * 0.3);
-            (me.root_aim_x, me.root_aim_y, me.root_aim_z) = (me.x - 0.8, me.y - 0.9, me.z + 0.4);
+            view.plan = view.picked.map(|_| Move::Extend { angle: 0.5, turn: 1.0 });
         }
         println!("{} nodes", world.env.node_count);
         app.insert_resource(Game { world, seed: 1, outcome: Outcome::Playing, revision: 0 })

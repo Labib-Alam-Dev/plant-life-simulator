@@ -9,7 +9,7 @@ use lz4_flex::frame::{FrameDecoder, FrameEncoder};
 use crate::{Env, World};
 
 /// Changes with the layout of anything saved, so that an old file is refused instead of misread.
-const HEADER: &[u8; 8] = b"PLANTS05";
+const HEADER: &[u8; 8] = b"PLANTS06";
 
 fn put<T: Pod>(out: &mut impl Write, values: &[T]) -> io::Result<()> {
     out.write_all(&(values.len() as u64).to_le_bytes())?;
@@ -44,7 +44,9 @@ impl World {
         for column in [&self.height, &self.table, &self.rock] { put(&mut out, column)? }
         put(&mut out, &self.zone)?;
         put(&mut out, &self.kind)?;
-        for cells in [&self.water, &self.nitrogen, &self.phosphorus, &self.light] { put(&mut out, cells)? }
+        for cells in [&self.water, &self.nitrogen, &self.phosphorus, &self.potassium, &self.carbon, &self.light] { put(&mut out, cells)? }
+        put(&mut out, &self.patches)?;
+        put(&mut out, &self.patch)?;
         out.finish().map_err(io::Error::other)?.flush()?;
         std::fs::rename(temporary, path)
     }
@@ -85,7 +87,11 @@ impl World {
             water: take(&mut from, cells)?,
             nitrogen: take(&mut from, cells)?,
             phosphorus: take(&mut from, cells)?,
+            potassium: take(&mut from, cells)?,
+            carbon: take(&mut from, cells)?,
             light: take(&mut from, cells)?,
+            patches: take(&mut from, crate::PATCHES)?,
+            patch: take(&mut from, cells)?,
             shade: vec![0.0; cells],
         })
     }

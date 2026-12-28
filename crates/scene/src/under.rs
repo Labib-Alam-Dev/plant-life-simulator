@@ -92,6 +92,9 @@ fn build_wall(
         columns: images.add(Image::new(flat, TextureDimension::D2, columns, TextureFormat::Rgba32Float, RenderAssetUsages::RENDER_WORLD)),
         habitats: images.add(habitats),
         colours: palette.ground_colours.clone(),
+        lumps: images.add(lumps_image(&game.world)),
+        shown: Vec4::ZERO,
+        shown_tall: Vec4::ZERO,
         extent: vec4(land.wide, game.world.env.ny as f32 * land.cell, land.long, 0.0),
     });
     let mesh = meshes.reserve_handle();
@@ -176,7 +179,7 @@ fn wall_mesh(land: &Land, cut: &Cut, focus: Vec2) -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
-/// Copies one slice of the soil grid into a picture: water, nitrogen and phosphorus, each squeezed into 0 to 1.
+/// Copies one slice of the soil grid into a picture: water, nitrogen, phosphorus and potassium, each squeezed into 0 to 1.
 fn copy_slice(sim: &Sim, z: usize, data: &mut [u8]) {
     let (nx, ny, nz) = (sim.env.nx as usize, sim.env.ny as usize, sim.env.nz as usize);
     for x in 0..nx {
@@ -186,7 +189,7 @@ fn copy_slice(sim: &Sim, z: usize, data: &mut [u8]) {
             let i = x + nx * (z + nz * y);
             if sim.kind[i] != soil::AIR {
                 let squeeze = |v: f32| 1.0 - (-v * 1.1).exp();
-                colour = [sim.water[i], squeeze(sim.nitrogen[i]), squeeze(sim.phosphorus[i]), 1.0].map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
+                colour = [sim.water[i], squeeze(sim.nitrogen[i]), squeeze(sim.phosphorus[i]), squeeze(sim.potassium[i])].map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
             }
             let to = (x + nx * (y + ny * z)) * 4;
             data[to..to + 4].copy_from_slice(&colour);
@@ -201,6 +204,34 @@ fn grid_image(sim: &Sim, data: Vec<u8>) -> Image {
     image
 }
 
+/// The materials that lie in lenses, as shares of clay, gravel and open water. They never change.
+fn lumps_image(sim: &Sim) -> Image {
+    let (nx, ny, nz) = (sim.env.nx as usize, sim.env.ny as usize, sim.env.nz as usize);
+    let mut data = vec![0; nx * ny * nz * 4];
+    for (i, kind) in sim.kind.iter().enumerate() {
+        let (x, z, y) = (i % nx, i / nx % nz, i / nx / nz);
+        let to = (x + nx * (y + ny * z)) * 4;
+        match *kind {
+            soil::CLAY => data[to] = 255,
+            soil::GRAVEL => data[to + 1] = 255,
+            soil::WATER => data[to + 2] = 255,
+            _ => {}
+        }
+    }
+    grid_image(sim, data)
+}
+
+/// How the shaders know an overlay.
+fn overlay_number(overlay: Overlay) -> f32 {
+    match overlay {
+        Overlay::Soil => 0.0,
+        Overlay::Water => 1.0,
+        Overlay::Nitrogen => 2.0,
+        Overlay::Phosphorus => 3.0,
+        Overlay::Potassium => 4.0,
+    }
+}
+
 /// Keeps the soil picture up to date while it can be seen, a few slices a frame.
 fn refresh_grid(
     game: Option<Res<Game>>,
@@ -212,14 +243,15 @@ fn refresh_grid(
 ) {
     let (Some(game), Some(wall)) = (game, wall) else { return };
     if !view.underground { return }
-    let overlay = match view.overlay {
-        Overlay::Soil => 0.0,
-        Overlay::Water => 1.0,
-        Overlay::Nitrogen => 2.0,
-        Overlay::Phosphorus => 3.0,
-    };
-    if materials.get(&wall.material).is_some_and(|m| m.extent.w != overlay)
-        && let Some(mut material) = materials.get_mut(&wall.material) { material.extent.w = overlay }
+    let overlay = overlay_number(view.overlay);
+    let patch = view.pointed.and_then(|cell| (game.world.patch[cell] as usize).checked_sub(1)).map(|i| game.world.patches[i]);
+    let shown = patch.map_or(Vec4::ZERO, |p| vec4(p.x, p.y, p.z, p.wide));
+    if materials.get(&wall.material).is_some_and(|m| m.extent.w != overlay || m.shown != shown)
+        && let Some(mut material) = materials.get_mut(&wall.material) {
+        material.extent.w = overlay;
+        material.shown = shown;
+        material.shown_tall = Vec4::splat(patch.map_or(0.0, |p| p.tall));
+    }
 
     let sim = &game.world;
     let (data, next, shown) = &mut *progress;

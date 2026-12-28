@@ -166,6 +166,7 @@ fn sow(land: &Land, (px, pz): Key, dense: bool) -> Surface {
     let tufts = (area * if dense { 34.0 } else { 13.0 }) as usize;
     for _ in 0..tufts {
         let (at, foot) = spot(&mut dice);
+        if land.pond_at(at.x, at.y).is_some() { continue }
         let habitat = land.habitat(at.x, at.y);
         let patchy = fbm(at.x * 0.23 + 7.0, at.y * 0.23 + 7.0, 4);
         let fine = fbm(at.x * 1.7 + 31.0, at.y * 1.7 + 31.0, 3);
@@ -192,6 +193,7 @@ fn sow(land: &Land, (px, pz): Key, dense: bool) -> Surface {
     let mut each = |rate: f32, f: &mut dyn FnMut(&mut Surface, Vec2, Vec3, Vec3, &mut Dice)| {
         for _ in 0..(area * rate + dice.roll()) as usize {
             let (at, foot) = spot(&mut dice);
+            if land.pond_at(at.x, at.y).is_some() { continue }
             f(&mut out, at, foot, land.habitat(at.x, at.y), &mut dice);
         }
     };
@@ -320,7 +322,7 @@ fn fallen(out: &mut Surface, foot: Vec3, up: Vec3, long: f32, tone: Vec3, dice: 
 }
 
 /// A lumpy stone, half in the ground.
-fn pebble(out: &mut Surface, foot: Vec3, size: f32, dice: &mut Dice) {
+pub fn pebble(out: &mut Surface, foot: Vec3, size: f32, dice: &mut Dice) {
     let shape = vec3(dice.range(0.8, 1.3), dice.range(0.45, 0.75), dice.range(0.7, 1.1)) * size;
     let grey = Vec3::splat(dice.range(0.55, 0.95)) * vec3(1.0, 0.98, 0.93);
     let bumps: [f32; 5] = std::array::from_fn(|_| dice.range(0.0, TAU));

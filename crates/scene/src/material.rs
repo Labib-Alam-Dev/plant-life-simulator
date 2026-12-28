@@ -71,6 +71,15 @@ pub struct SoilMaterial {
     /// Size of the grid in metres, and which overlay to show.
     #[uniform(107)]
     pub extent: Vec4,
+    /// Shares of clay, gravel and open water at each point.
+    #[texture(108, dimension = "3d")]
+    pub lumps: Handle<Image>,
+    /// The patch being pointed at: its middle and half its width.
+    #[uniform(109)]
+    pub shown: Vec4,
+    /// Half the height of that patch.
+    #[uniform(110)]
+    pub shown_tall: Vec4,
 }
 
 impl Material for SoilMaterial {
@@ -155,9 +164,8 @@ pub struct Palette {
     pub leaves: Vec<Handle<PlantMaterial>>,
     pub deadwood: Handle<PlantMaterial>,
     pub roots: Handle<PlantMaterial>,
-    /// Roots of the player's plant, and of the plant being inspected.
+    /// Roots of the player's plant.
     pub own_roots: Handle<PlantMaterial>,
-    pub inspected_roots: Handle<PlantMaterial>,
     pub cover: Handle<PlantMaterial>,
     pub ground: Handle<GroundMaterial>,
     pub ground_colours: Handle<Image>,
@@ -217,8 +225,8 @@ fn make_palette(
     let (oak, pine) = (skins[OAK].clone(), skins[PINE].clone());
     let deadwood = wood(Some(oak.0.clone()), Color::linear_rgb(1.35, 1.35, 1.35), oak.1, vec4(1.3, 0.0, 0.0, 0.0));
     let roots = wood(Some(pine.0.clone()), Color::linear_rgb(0.95, 0.90, 0.82), pine.1.clone(), vec4(0.6, 0.0, -0.0006, 0.05));
-    let own_roots = wood(Some(pine.0.clone()), Color::linear_rgb(2.6, 1.45, 0.42), pine.1.clone(), vec4(0.6, 0.0, -0.0023, 0.48));
-    let inspected_roots = wood(Some(pine.0), Color::linear_rgb(0.42, 1.65, 1.95), pine.1, vec4(0.6, 0.0, -0.0017, 0.45));
+    // Paler, as young roots are, so that they stand out without an unnatural colour.
+    let own_roots = wood(Some(pine.0), Color::linear_rgb(1.75, 1.45, 1.0), pine.1, vec4(0.6, 0.0, -0.0019, 0.30));
 
     let leafy = |sheet: Handle<Image>, transmission: f32, traits: Vec4| PlantMaterial {
         base: StandardMaterial {
@@ -248,5 +256,5 @@ fn make_palette(
             details: images.add(pictures.ground.detail),
         },
     });
-    commands.insert_resource(Palette { bark, leaves, deadwood, roots, own_roots, inspected_roots, cover, ground, ground_colours });
+    commands.insert_resource(Palette { bark, leaves, deadwood, roots, own_roots, cover, ground, ground_colours });
 }

@@ -6,10 +6,21 @@ read this first, and add a line to the log with each change you make.
 ## The game
 
 A realistic 3D game in which every plant starts as a seed in its natural habitat. The player grows one
-seed among rival seeds, saplings and mature trees, and controls its roots, branches and leaves. Soil is
-a 3D grid of nutrients and water. The winning strategy is to grow the way the mature trees of the same
-species already grow. Spreading enough seed wins; dying first loses. The owner wants Blood and Rust,
-and subagents for different kinds of work.
+seed among rival seeds, saplings and mature trees. The winning strategy is to grow the way the mature trees
+of the same species already grow. Spreading enough seed wins; dying first loses. The owner wants Blood and
+Rust, and subagents for different kinds of work.
+
+The owner's rules for the design, from 2026-12-28:
+
+- The world is a 3D grid of points, each one material: air, loam, sand, peat, clay, gravel, rock, water or a mineral.
+  They are placed procedurally above and below ground. Above ground varies little, below ground a lot.
+- A tree is connected nodes and branches. A seed starts with one branch node on top and one root node below. The
+  player extends, splits (at any angle) and upgrades nodes. Nothing but leaves grows by itself.
+- Sunlight, carbon dioxide, water, nitrogen, phosphorus and potassium are the currency.
+- Minerals and springs lie in patches, at the depth where the habitat's own trees root. Pointing at one highlights it
+  and shows how much of each it holds.
+- Minerals show as the soil's own texture and colour, by how much of each a point holds. Never as crystals or shapes.
+- Other plants' roots have natural root colours. Roots start like strings and thicken with age, most near the trunk.
 
 The plan is at https://claude.ai/artifact/YVgibG2PYUjLdvNUbNXJKY. The owner approved building it on 2026-12-27.
 
@@ -31,10 +42,11 @@ The plan is at https://claude.ai/artifact/YVgibG2PYUjLdvNUbNXJKY. The owner appr
 - `sim/`: the Blood simulation: terrain, weather, soil, light, growth, seeds and storms. `types.blood` holds the
   structs shared with Rust, mirrored in `crates/world/src/types.rs`. Change both, and raise both version numbers.
 - `data/species.toml`: species traits, and the evolved genes the wild trees grow by
-- `crates/world/`: owns the memory, builds and calls the Blood library, new games, saving, computer players
+- `crates/world/`: owns the memory, builds and calls the Blood library, new games, saving, the player's moves and their
+  costs (`player.rs`), computer players (`trial.rs`)
 - `crates/session/`: the game in progress, time and player commands. The scene and the interface both use it.
 - `crates/scene/`: 3D drawing and the camera. All textures and meshes are made in code.
-- `crates/hud/`: menus, sliders, steering, inspection, guide and sound
+- `crates/hud/`: menus, currencies, node panel, patch details, inspection, guide and sound
 - `crates/game/`: the program itself
 
 ## Git
@@ -76,3 +88,13 @@ After any change to `sim/` or species traits, run `evolve` and then `contest`.
 - 2026-12-28: Replayed the contest with the new pine, on the same 16 worlds as before: copying won 92% of 48 games (oak
   16 of 16, pine 12 of 16, birch 16 of 16) and other patterns won 2% of 144. Shorter, finer pine needles.
 - 2026-12-28: The Linux setup script tries the Blood install up to 5 times, after a CI run got a 403 from GitHub.
+- 2026-12-28: Rebuilt the game around a grid of materials and hand-grown nodes, as the owner asked. Patches of nitrogen,
+  phosphorus, potassium and springs, lenses of clay and gravel, ponds and boulders. Six currencies. The player extends,
+  splits and upgrades nodes, in place of growth sliders and steering. Computer players make the same moves. Saves
+  from before don't load.
+- 2026-12-28: On the owner's feedback, minerals stain and texture the soil by how much is at each point (they were
+  crystals for an hour), other plants' roots have natural colours, and roots thicken with age towards the trunk.
+- 2026-12-28: Rebalanced for hand-grown plants: minerals under loam lie above the water table, under sand on the ledge,
+  and in the bog at the surface. Loam and sand have poorer topsoil. Leaves wait while something they need is missing, so
+  a young plant can always afford to dig. Evolved the oak again. On 6 fresh small worlds, copying won 17 of 18 games,
+  growing like another species 5 of 36, and random growth 10 of 18. Pine forgives most: middling growth wins there too.

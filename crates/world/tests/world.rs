@@ -1,14 +1,18 @@
 //! What has to hold for every world, whatever the balance.
 
-use world::{trial::forest, *};
+use world::{trial::{Bot, forest}, *};
 
 /// A young forest with a player in it.
 fn game(seed: u32) -> World {
     let mut world = World::new(seed, Size::SMALL);
     world.plant_forest();
     for _ in 0..8 * DAY { world.tick() }
-    world.plant_player(1, species()[1].genes);
-    for _ in 0..12 * DAY { world.tick() }
+    world.plant_player(1);
+    let mut bot = Bot::new(species()[1].genes, seed);
+    for _ in 0..12 * DAY {
+        world.tick();
+        bot.play(&mut world);
+    }
     world
 }
 
@@ -119,18 +123,45 @@ fn pruning_takes_off_a_branch_and_all_it_carries() {
 }
 
 #[test]
-fn a_woken_bud_grows() {
-    let mut world = game(10);
-    let me = world.env.player;
-    let find = |world: &World, tip: u32, mine: bool| {
-        world.live_nodes().iter().position(|n| (n.plant == me) == mine && n.kind == part::ROOT && n.tip == tip)
-    };
-    let rival = find(&world, 0, false).expect("a rival's root");
-    assert!(!world.wake_bud(rival));
-    let bud = find(&world, 0, true).expect("a sleeping root bud");
-    assert!(world.wake_bud(bud));
-    assert_eq!(world.live_nodes()[bud].tip, 1);
-    assert!(!world.wake_bud(bud));
+fn moves_cost_what_they_say_and_grow_pieces() {
+    let mut world = World::new(10, Size::SMALL);
+    world.plant_player(0);
+    while world.player().is_some_and(|p| p.stage == stage::SEED) { world.tick() }
+    let [shoot, root] = world.player_bases().map(|n| n.expect("a seedling starts with a node above and one below"));
+    assert_eq!(world.live_nodes().iter().filter(|n| n.plant == world.env.player).count(), 2);
+    let me = world.player_mut().expect("a player");
+    (me.sugar, me.carbon, me.water, me.nitrogen, me.phosphorus, me.potassium) = (50.0, 50.0, 5.0, 5.0, 5.0, 5.0);
+
+    let split = Move::Split { angle: 0.8, turn: 0.0 };
+    for node in [shoot, root] {
+        world.order(node, Move::Upgrade).expect("it can be paid for");
+        let before = world.player().expect("a player").sugar;
+        let cost = world.order(node, split).map(|()| before - world.player().expect("a player").sugar).expect("there is room");
+        assert!(cost > 0.0);
+        assert_eq!(world.arms_of(node), 2);
+        assert_eq!(world.check(node, split), Err(Refusal::Full));
+    }
+    for _ in 0..4 { world.tick() }
+    assert_eq!(world.live_nodes().iter().filter(|n| n.plant == world.env.player).count(), 14);
+    world.player_mut().expect("a player").sugar = 0.0;
+    assert_eq!(world.check(root, Move::Upgrade), Err(Refusal::TooPoor(0)));
+}
+
+#[test]
+fn patches_are_rich_and_lie_where_their_trees_reach() {
+    let world = World::new(3, Size::FULL);
+    let used: Vec<usize> = (0..PATCHES).filter(|&i| world.patches[i].kind != 0).collect();
+    assert!(used.len() > 60, "only {} patches", used.len());
+    for i in used {
+        let (p, held) = (world.patches[i], world.patch_holds(i));
+        let main = match p.kind as u8 {
+            soil::NITRATE => held.nitrogen,
+            soil::PHOSPHATE => held.phosphorus,
+            soil::POTASH => held.potassium,
+            _ => held.water,
+        };
+        assert!(main > 0.8, "patch {p:?} holds {held:?}");
+    }
 }
 
 #[test]

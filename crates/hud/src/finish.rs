@@ -64,7 +64,7 @@ pub fn page(parent: &mut ChildSpawnerCommands, facts: &Facts, story: &Story) {
                 BackgroundColor(LEAF.with_alpha(0.10)),
             )).with_children(|hint| {
                 hint.spawn(bold("What the old trees would tell you", BODY, LEAF));
-                hint.spawn(text(words::lesson(&me.genes.to_array(), story.adults.as_ref(), home), 15.0, TEXT));
+                hint.spawn(text(words::lesson(&story.shape, story.adults.as_ref(), home), 15.0, TEXT));
             });
         }
         page.spawn((Node { flex_wrap: FlexWrap::Wrap, row_gap: px(8), margin: UiRect::top(px(4)), ..row(8.0) }, Pickable::IGNORE)).with_children(|line| {

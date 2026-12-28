@@ -1,4 +1,4 @@
-//! Measures how a plant is built. Comparing shapes is how the player learns, so nothing here looks at genes.
+//! Measures how a plant is built. Comparing shapes is how the player learns.
 
 use world::{NONE, Plant, World, part, stage};
 
@@ -8,6 +8,12 @@ const YOUNG_LEAVES: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Shape {
+    /// How far the roots lie below the ground and to the side of the stem on average, in metres.
+    pub depth: f32,
+    pub reach: f32,
+    pub height: f32,
+    /// Metres of root.
+    pub length: f32,
     /// Mean depth of the roots divided by how far they reach sideways. Big is deep, small is wide.
     pub root_slope: f32,
     /// Metres of root for each square metre of leaf.
@@ -31,6 +37,10 @@ impl Shape {
         }
         let leaf = plant.leaf_area.max(0.01);
         Self {
+            depth: depth / f32::max(length, 0.01),
+            reach: reach / f32::max(length, 0.01),
+            height: plant.height,
+            length,
             root_slope: depth / f32::max(reach, 0.01),
             root_share: length / leaf,
             crown_slope: plant.height / plant.spread.max(0.05),
@@ -41,11 +51,12 @@ impl Shape {
     }
 }
 
-/// The average way of growing of the living adults of a species that aren't the player or its children.
-pub fn adult_genes(world: &World, species: u32) -> Option<[f32; 8]> {
-    let genes: Vec<[f32; 8]> = teachers(world, species).map(|(_, p)| p.genes.to_array()).collect();
-    if genes.is_empty() { return None }
-    Some(std::array::from_fn(|i| genes.iter().map(|g| g[i]).sum::<f32>() / genes.len() as f32))
+/// The average shape of the living adults of a species that aren't the player or its children.
+pub fn adult_shape(world: &World, species: u32) -> Option<Shape> {
+    let shapes: Vec<Shape> = teachers(world, species).take(8).map(|(id, _)| Shape::of(world, id)).collect();
+    let mean = |part: fn(&Shape) -> f32| shapes.iter().map(part).sum::<f32>() / shapes.len() as f32;
+    let first = *shapes.first()?;
+    Some(Shape { depth: mean(|s| s.depth), reach: mean(|s| s.reach), height: mean(|s| s.height), length: mean(|s| s.length), ..first })
 }
 
 /// Living wild adults of a species, with their slots.

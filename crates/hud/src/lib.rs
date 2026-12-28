@@ -5,6 +5,7 @@ mod canvas;
 mod facts;
 mod feed;
 mod finish;
+mod ground;
 mod growth;
 mod guide;
 mod inspect;
@@ -38,6 +39,7 @@ impl Plugin for HudPlugin {
                 menu::MenuPlugin,
                 play::PlayPlugin,
                 growth::GrowthPlugin,
+                ground::GroundPlugin,
                 inspect::InspectPlugin,
                 pick::PickPlugin,
                 guide::GuidePlugin,
@@ -45,7 +47,7 @@ impl Plugin for HudPlugin {
                 finish::FinishPlugin,
                 sound::SoundPlugin,
             ))
-            .add_systems(Update, facts::gather.after(actions::Acting))
+            .add_systems(Update, (facts::gather.after(actions::Acting), growth::show_offers).chain())
             .add_systems(PostUpdate, ensure_camera.before(bevy::ui::UiSystems::Prepare));
     }
 }

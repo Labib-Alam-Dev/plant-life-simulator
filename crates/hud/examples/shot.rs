@@ -24,7 +24,7 @@ use bevy::{
 use hud::{Action, HudPlugin, Page};
 use scene::{CameraFocus, Forest, PointerOnPanel, SceneCamera, ScenePlugin};
 use session::{Clock, Command, Game, Happened, Overlay, Screen, SessionPlugin, View};
-use world::{DAY, Genes, NONE, Outcome, Size, World, event, part, species, stage};
+use world::{trial::Bot, DAY, Genes, NONE, Outcome, Size, World, event, part, species, stage};
 
 /// One step on the way to the picture. Each takes a few frames.
 #[derive(Clone, Copy, Debug)]
@@ -35,11 +35,11 @@ enum Do {
     /// Moves the pointer onto the middle piece of the player's shoots or roots.
     PointAtPlant(u32),
     PointAtTree,
+    /// Moves the pointer onto the nearest patch below the player's plant.
+    PointAtPatch,
     Press,
     Release,
     Tap(KeyCode),
-    Hold(KeyCode),
-    LetGo(KeyCode),
     Wait(u32),
     /// Moves the world on by hours.
     Hours(u32),
@@ -59,7 +59,7 @@ struct Script {
 struct Scene {
     species: u32,
     days: u32,
-    /// The genes the trees of this species grow by, or else the even ones.
+    /// The computer grows the plant like the trees of its species, or else by even genes.
     good: bool,
     steps: Vec<Do>,
 }
@@ -80,8 +80,10 @@ fn scene(name: &str) -> Option<Scene> {
         "soil" => game(1, 45, false, &[skip, Act(Action::Show(Overlay::Soil)), Wait(10)]),
         "pick" => game(1, 45, true, &[skip, PointAtPlant(part::SHOOT), Press, Release, Wait(10)]),
         "cut" => game(1, 45, true, &[skip, Change(|g, v| v.picked = low_shoot(&g.world)), Act(Action::Cut), Wait(10)]),
-        "steer" => game(1, 45, true, &[skip, Hold(KeyCode::ShiftLeft), Point(700.0, 260.0), Press, Release, LetGo(KeyCode::ShiftLeft), Act(Action::Underground),
-            Hold(KeyCode::ShiftLeft), Point(560.0, 520.0), Press, Release, LetGo(KeyCode::ShiftLeft), Wait(5), Report]),
+        "roots" => game(1, 45, true, &[skip, Act(Action::Underground), PointAtPlant(part::ROOT), Press, Release, Wait(10)]),
+        "patch" => game(1, 45, true, &[skip, Act(Action::Underground), Wait(8), PointAtPatch, Wait(10)]),
+        "buy" => game(1, 0, true, &[skip, Hours(30), Act(Action::Underground), Act(Action::NextEnd), Report, Tap(KeyCode::BracketRight), Tap(KeyCode::KeyG), Report,
+            Hours(4), Tap(KeyCode::KeyU), Report, Tap(KeyCode::KeyB), Report, Hours(4), Wait(10)]),
         "tip" => game(1, 45, true, &[skip, Point(200.0, 480.0), Wait(12)]),
         "tip2" => game(1, 45, true, &[skip, Point(1225.0, 690.0), Wait(12)]),
         "danger" => game(1, 30, true, &[skip, Change(|g, _| { let p = g.world.player_mut().unwrap(); p.sugar = 0.0; p.health = 0.44; p.leaf_area = 0.0; p.light_ok = 0.2; for n in &mut g.world.nodes { if n.plant == g.world.env.player { n.leaf = 0.0 } } }), Hours(2), Wait(4)]),
@@ -93,11 +95,9 @@ fn scene(name: &str) -> Option<Scene> {
         "lost" => game(1, 45, false, &[skip, Change(|g, _| { let now = g.world.env.tick; let p = g.world.player_mut().unwrap(); p.stage = stage::DEAD; p.cause = 2; p.died = now; g.world.env.established = 3; g.outcome = Outcome::Lost }), Wait(4)]),
         // Works every control through the pointer and the keys, and prints what came of it.
         "drive" => game(1, 45, true, &[skip,
-            Report, Point(115.0, 522.0), Press, Release, Report,
-            Point(115.0, 522.0), Press, Point(170.0, 522.0), Release, Report,
+            Report,
             Tap(KeyCode::Digit3), Tap(KeyCode::Space), Report, Tap(KeyCode::Space), Tap(KeyCode::Tab), Tap(KeyCode::KeyO), Report,
             Tap(KeyCode::Tab), PointAtPlant(part::SHOOT), Press, Release, Report, Tap(KeyCode::KeyG), Report, Tap(KeyCode::KeyX), Report,
-            Hold(KeyCode::ShiftLeft), Point(700.0, 260.0), Press, Release, LetGo(KeyCode::ShiftLeft), Report, Tap(KeyCode::KeyC), Report,
             PointAtTree, Press, Release, Report, Tap(KeyCode::KeyV), Report, Tap(KeyCode::KeyM), Tap(KeyCode::Escape), Report, Tap(KeyCode::Escape), Report]),
         _ => None,
     }
@@ -117,8 +117,11 @@ fn grown(species_id: u32, days: u32, good: bool) -> World {
         world.save(&start).expect("/tmp can be written");
         world
     });
-    world.player_mut().unwrap().genes = if good { species()[species_id as usize].genes } else { Genes::EVEN };
-    for _ in 0..days * DAY { world.tick() }
+    let mut bot = Bot::new(if good { species()[species_id as usize].genes } else { Genes::EVEN }, 5);
+    for _ in 0..days * DAY {
+        world.tick();
+        bot.play(&mut world);
+    }
     world.save(&file).expect("/tmp can be written");
     world
 }
@@ -318,6 +321,13 @@ fn follow(
                 .filter_map(|n| place(n.x, n.y, n.z)).find(|p| (330.0 * scale..900.0 * scale).contains(&p.x) && (150.0 * scale..500.0 * scale).contains(&p.y));
             if let Some(at) = seen { point(at) } else { println!("no wild tree in view") }
         }
+        Do::PointAtPatch => {
+            let world = &game.as_ref().unwrap().world;
+            let me = world.player().unwrap();
+            let far = |p: &world::Patch| (p.x - me.x).hypot(p.z - me.z) + (p.y - me.y).abs() * 0.3;
+            let p = world.patches.iter().filter(|p| p.kind != 0).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
+            if let Some(at) = place(p.x, p.y, p.z) { point(at) }
+        }
         Do::Press | Do::Release => {
             let (state, action) = match step {
                 Do::Press => (ButtonState::Pressed, PointerAction::Press(PointerButton::Primary)),
@@ -330,8 +340,6 @@ fn follow(
             key(code, ButtonState::Pressed);
             key(code, ButtonState::Released);
         }
-        Do::Hold(code) => key(code, ButtonState::Pressed),
-        Do::LetGo(code) => key(code, ButtonState::Released),
         Do::Hours(hours) => if let Some(mut game) = game {
             for _ in 0..hours {
                 game.world.tick();
@@ -351,8 +359,8 @@ fn follow(
         },
         Do::Report => if let Some(game) = game {
             let me = game.world.player().unwrap();
-            println!("genes {:.2?} | speed {} paused {} | underground {} {:?} | picked {:?} inspected {:?} (me {}) | aim {} | pieces {}",
-                me.genes.to_array(), clock.speed, clock.paused, view.underground, view.overlay, view.picked, view.inspected, game.world.env.player, me.aim, me.shoots);
+            println!("has {:.2?} | speed {} paused {} | underground {} {:?} | picked {:?} inspected {:?} (me {}) | branches {} roots {}",
+                me.stores().to_array(), clock.speed, clock.paused, view.underground, view.overlay, view.picked, view.inspected, game.world.env.player, me.shoots, me.roots);
         },
     }
 }

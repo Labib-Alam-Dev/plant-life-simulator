@@ -5,6 +5,7 @@
 
 mod ambience;
 mod backdrop;
+mod boulders;
 mod camera;
 mod cover;
 mod drift;
@@ -25,7 +26,8 @@ use bevy::prelude::*;
 pub use camera::{CameraFocus, FARTHEST, NEAREST, PointerOnPanel, SceneCamera};
 pub use cover::Cover;
 pub use forest::Forest;
-pub use pick::{PickFilter, ground_point, nearest_node};
+pub use pick::{PickFilter, grid_cell, ground_point, nearest_joint, nearest_node};
+pub use under::Cut;
 
 /// The order of drawing work within a frame.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -56,6 +58,7 @@ impl Plugin for ScenePlugin {
                 forest::ForestPlugin,
                 cover::CoverPlugin,
                 under::UnderPlugin,
+                boulders::BouldersPlugin,
                 marker::MarkerPlugin,
                 drift::DriftPlugin,
             ));

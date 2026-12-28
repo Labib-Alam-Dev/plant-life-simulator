@@ -15,10 +15,10 @@ struct Step {
 /// How things were when a step appeared.
 #[derive(Clone, Default)]
 struct Start {
-    genes: [f32; 8],
+    roots: u32,
 }
 
-const STEPS: [Step; 6] = [
+const STEPS: [Step; 7] = [
     Step {
         title: "You are a seed",
         words: "You sprout tomorrow morning. Until then, hold the right mouse button and drag to look around, and scroll to move closer.",
@@ -35,14 +35,19 @@ const STEPS: [Step; 6] = [
         done: |_, view, _| view.underground,
     },
     Step {
-        title: "Grow the same way",
-        words: "Go back to your plant with F. Then move the sliders on the left to match what you saw. Root depth is a good first one.",
-        done: |f, _, start| f.me.genes.to_array() != start.genes,
+        title: "Grow your first root",
+        words: "Go back to your plant with F. You have one branch node and one root node. Click the root node, choose an angle on the left, and press Extend.",
+        done: |f, _, start| f.me.roots > start.roots.max(1),
     },
     Step {
-        title: "Keep it fed",
-        words: "The bars on the left show how well each need is met. The lowest one slows everything, so look there first.",
-        done: |_, _, _| false,
+        title: "Look for patches",
+        words: "Minerals stain the soil: pale green is nitrogen, rusty orange is phosphorus and pink is potassium. Rest the mouse on a stain to see what they hold. Your roots should head for the ones at the depth where old trees have theirs.",
+        done: |f, _, _| f.ground.is_some_and(|g| g.patch.is_some()),
+    },
+    Step {
+        title: "Upgrade, then split",
+        words: "An upgrade gives a node one more fork, so that it can split. Upgraded roots also drink faster, and upgraded branches carry more leaves.",
+        done: |f, _, _| f.picked.as_ref().is_some_and(|p| p.level > 0),
     },
     Step {
         title: "Raise a family",
@@ -82,7 +87,7 @@ fn begin(game: Res<Game>, settings: Res<Settings>, facts: Res<Facts>, mut guide:
 }
 
 fn start(facts: &Facts) -> Start {
-    Start { genes: facts.me.genes.to_array() }
+    Start { roots: facts.me.roots }
 }
 
 fn advance(

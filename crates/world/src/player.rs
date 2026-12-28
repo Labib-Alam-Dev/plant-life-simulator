@@ -1,0 +1,283 @@
+//! What the player buys for their plant, piece by piece: extending, splitting and upgrading nodes.
+
+use crate::{Node, NONE, Plant, World, part, soil, stage};
+
+/// Most upgrades a node can have.
+pub const MOST_LEVEL: u32 = 3;
+/// Pieces in one run of growth. The first comes at once and the others an hour apart.
+pub const RUN: u32 = 3;
+/// Carbon that goes into each unit of sunlight spent on building. The same as `CARBON_SHARE` in `sim/grow.blood`.
+const CARBON_SHARE: f32 = 0.5;
+/// Sunlight for a metre of growth.
+const SHOOT_COST: f32 = 3.2;
+const ROOT_COST: f32 = 1.1;
+
+/// How much of everything a plant has, or something costs or holds, in the units of `Plant`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Amounts {
+    pub sunlight: f32,
+    pub carbon: f32,
+    pub water: f32,
+    pub nitrogen: f32,
+    pub phosphorus: f32,
+    pub potassium: f32,
+}
+
+impl Amounts {
+    pub fn to_array(self) -> [f32; 6] {
+        [self.sunlight, self.carbon, self.water, self.nitrogen, self.phosphorus, self.potassium]
+    }
+
+    /// The first thing this has too little of to pay `cost`, as an index into `to_array`.
+    pub fn lacks(self, cost: Amounts) -> Option<usize> {
+        self.to_array().iter().zip(cost.to_array()).position(|(have, need)| *have < need)
+    }
+}
+
+/// Something to do with a node. Angles are in radians: `angle` away from the node's own direction, `turn` around it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Move {
+    /// Grow one run on from here.
+    Extend { angle: f32, turn: f32 },
+    /// Grow a run into every free fork, spread evenly around.
+    Split { angle: f32, turn: f32 },
+    Upgrade,
+}
+
+/// Why a move can't be made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    NotYours,
+    /// The node is still growing.
+    Growing,
+    /// Every fork is taken. An upgrade makes room for one more.
+    Full,
+    /// Rock, water, the surface or the edge of the world is in the way.
+    Blocked,
+    MostLevel,
+    /// Too little of one thing, as an index into `Amounts::to_array`.
+    TooPoor(usize),
+    /// The world holds no more pieces.
+    WorldFull,
+}
+
+impl Plant {
+    /// What the plant can spend.
+    pub fn stores(&self) -> Amounts {
+        Amounts {
+            sunlight: self.sugar, carbon: self.carbon, water: self.water,
+            nitrogen: self.nitrogen, phosphorus: self.phosphorus, potassium: self.potassium,
+        }
+    }
+
+    fn pay(&mut self, cost: Amounts) {
+        self.sugar -= cost.sunlight;
+        self.carbon -= cost.carbon;
+        self.water -= cost.water;
+        self.nitrogen -= cost.nitrogen;
+        self.phosphorus -= cost.phosphorus;
+        self.potassium -= cost.potassium;
+    }
+}
+
+impl World {
+    /// Living pieces that grow straight out of a node.
+    pub fn arms_of(&self, node: usize) -> u32 {
+        self.live_nodes()[node + 1..].iter().filter(|n| n.kind != part::REMOVED && n.parent as usize == node).count() as u32
+    }
+
+    /// How many more runs can start at a node. A plain node carries one, and each upgrade adds a fork.
+    pub fn free_forks(&self, node: usize) -> u32 {
+        (self.nodes[node].level + 1).saturating_sub(self.arms_of(node))
+    }
+
+    /// Length of one piece grown from here. The first ones are short.
+    fn piece_length(&self, node: usize) -> f32 {
+        let n = &self.nodes[node];
+        let plant = &self.plants[n.plant as usize];
+        let traits = &self.species[plant.species as usize];
+        let (step, count) = if n.kind == part::ROOT { (traits.root_step, plant.roots) } else { (traits.shoot_step, plant.shoots) };
+        step * if count < 4 { 0.5 } else { 0.92f32.powi(n.order.min(4) as i32) }
+    }
+
+    pub fn cost(&self, node: usize, what: Move) -> Amounts {
+        let n = &self.nodes[node];
+        let traits = &self.species[self.plants[n.plant as usize].species as usize];
+        let root = n.kind == part::ROOT;
+        let build = |sunlight: f32, green: f32, water: f32| Amounts {
+            sunlight,
+            carbon: sunlight * CARBON_SHARE,
+            water,
+            nitrogen: traits.need_n * green,
+            phosphorus: traits.need_p * green,
+            potassium: traits.need_k * green,
+        };
+        match what {
+            Move::Upgrade => {
+                let next = (n.level + 1) as f32;
+                if root { build(1.3 * next, 0.05 * next, 0.05 * next) } else { build(2.4 * next, 0.12 * next, 0.08 * next) }
+            }
+            Move::Extend { .. } | Move::Split { .. } => {
+                // A run that meets something in its way costs less.
+                let pieces: usize = self.arms(node, what).iter().map(|&dir| self.run(node, dir).len()).sum();
+                let long = self.piece_length(node) * pieces.max(1) as f32;
+                // Roots need nothing from the ground, so a thirsty or starved plant can always look for more.
+                if root { build(ROOT_COST * long, 0.0, 0.0) } else { build(SHOOT_COST * long, 0.10 * long, 0.06 * long) }
+            }
+        }
+    }
+
+    /// The directions that a move grows in, whether or not there is room.
+    pub fn arms(&self, node: usize, what: Move) -> Vec<[f32; 3]> {
+        let n = &self.nodes[node];
+        let (angle, turn, count) = match what {
+            Move::Upgrade => return Vec::new(),
+            Move::Extend { angle, turn } => (angle, turn, 1),
+            Move::Split { angle, turn } => (angle, turn, self.free_forks(node)),
+        };
+        (0..count).map(|k| lean([n.dx, n.dy, n.dz], angle, turn + k as f32 * std::f32::consts::TAU / count as f32)).collect()
+    }
+
+    /// Where a run of growth would end up, piece by piece, stopping where something is in the way.
+    pub fn run(&self, node: usize, dir: [f32; 3]) -> Vec<[f32; 3]> {
+        let n = &self.nodes[node];
+        let long = self.piece_length(node);
+        (1..=RUN)
+            .map(|k| [n.x + dir[0] * long * k as f32, n.y + dir[1] * long * k as f32, n.z + dir[2] * long * k as f32])
+            .take_while(|&at| self.has_room(n.kind, at))
+            .collect()
+    }
+
+    fn has_room(&self, kind: u32, [x, y, z]: [f32; 3]) -> bool {
+        if x < 0.3 || z < 0.3 || x > self.width() - 0.3 || z > self.length() - 0.3 { return false }
+        if y < self.env.cell || y > self.env.ny as f32 * self.env.cell - 0.6 { return false }
+        if self.kind[self.cell(x, y, z)] == soil::ROCK { return false }
+        let above = y - self.ground(x, z);
+        if kind == part::ROOT { above < -0.05 } else { above > 0.05 }
+    }
+
+    /// Whether the player can make a move now.
+    pub fn check(&self, node: usize, what: Move) -> Result<Amounts, Refusal> {
+        let n = self.live_nodes().get(node).ok_or(Refusal::NotYours)?;
+        let me = self.player().filter(|p| p.is_alive() && p.stage != stage::SEED).ok_or(Refusal::NotYours)?;
+        if n.plant != self.env.player || n.kind == part::REMOVED { return Err(Refusal::NotYours) }
+        if what == Move::Upgrade {
+            if n.level >= MOST_LEVEL { return Err(Refusal::MostLevel) }
+        } else {
+            if n.tip == 1 && n.saved >= 1.0 { return Err(Refusal::Growing) }
+            if self.free_forks(node) == 0 { return Err(Refusal::Full) }
+            if self.arms(node, what).iter().all(|&dir| self.run(node, dir).is_empty()) { return Err(Refusal::Blocked) }
+            if self.env.node_count as usize + 64 > self.nodes.len() { return Err(Refusal::WorldFull) }
+        }
+        let cost = self.cost(node, what);
+        match me.stores().lacks(cost) {
+            Some(what) => Err(Refusal::TooPoor(what)),
+            None => Ok(cost),
+        }
+    }
+
+    /// Pays for a move and makes it.
+    pub fn order(&mut self, node: usize, what: Move) -> Result<(), Refusal> {
+        let cost = self.check(node, what)?;
+        let arms = self.arms(node, what);
+        let long = self.piece_length(node);
+        self.player_mut().expect("checked above").pay(cost);
+        if what == Move::Upgrade {
+            self.nodes[node].level += 1;
+            return Ok(());
+        }
+        let from = self.nodes[node];
+        let mut first = self.arms_of(node) == 0;
+        self.nodes[node].tip = 0;
+        for dir in arms {
+            let Some(&[x, y, z]) = self.run(node, dir).first() else { continue };
+            // The first run carries the stem on, and the others branch off it.
+            let order = from.order + if first { 0 } else { 1 };
+            first = false;
+            self.nodes[self.env.node_count as usize] = Node {
+                kind: from.kind, plant: from.plant, parent: node as u32, order, tip: 1, born: self.env.tick,
+                x, y, z, dx: dir[0], dy: dir[1], dz: dir[2],
+                radius: if from.kind == part::ROOT { 0.0036 } else { 0.006 },
+                length: long, food: from.food, saved: (RUN - 1) as f32, ..Node::default()
+            };
+            self.env.node_count += 1;
+        }
+        Ok(())
+    }
+
+    /// Everything a patch still holds.
+    pub fn patch_holds(&self, patch: usize) -> Amounts {
+        let p = self.patches[patch];
+        let mut sum = Amounts::default();
+        let (nx, nz) = (self.env.nx as usize, self.env.nz as usize);
+        let around = |at: f32, reach: f32, most: usize| {
+            let lo = ((at - reach) / self.env.cell - 1.0).max(0.0) as usize;
+            lo..(((at + reach) / self.env.cell) as usize + 2).min(most)
+        };
+        for y in around(p.y, p.tall + 1.5, self.env.ny as usize) {
+            for z in around(p.z, p.wide, nz) {
+                for x in around(p.x, p.wide, nx) {
+                    let i = x + nx * (z + nz * y);
+                    if self.patch[i] as usize != patch + 1 { continue }
+                    let held = self.cell_holds(i);
+                    sum.water += held.water;
+                    sum.nitrogen += held.nitrogen;
+                    sum.phosphorus += held.phosphorus;
+                    sum.potassium += held.potassium;
+                }
+            }
+        }
+        sum
+    }
+
+    /// What one point of the grid holds, in the units that plants store.
+    pub fn cell_holds(&self, i: usize) -> Amounts {
+        // The same as `WATER_IN_CELL` and `FOOD_IN_CELL` in `sim/grow.blood`.
+        Amounts {
+            sunlight: 0.0,
+            carbon: if self.kind[i] == soil::AIR { self.carbon[i] } else { 0.0 },
+            water: self.water[i] * 5.0,
+            nitrogen: self.nitrogen[i] * 0.8,
+            phosphorus: self.phosphorus[i] * 0.8,
+            potassium: self.potassium[i] * 0.8,
+        }
+    }
+
+    /// The player's first shoot node and first root node.
+    pub fn player_bases(&self) -> [Option<usize>; 2] {
+        let me = self.env.player;
+        [part::SHOOT, part::ROOT].map(|kind| self.live_nodes().iter().position(|n| n.plant == me && n.kind == kind && n.parent == NONE))
+    }
+}
+
+/// Turns a direction away from itself by `angle`, `around` radians about it.
+fn lean(d: [f32; 3], angle: f32, around: f32) -> [f32; 3] {
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let unit = |v: [f32; 3]| {
+        let size = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
+        v.map(|c| c / size)
+    };
+    let d = unit(d);
+    // Measured from a fixed direction, so that the same turn means the same thing on every upright node.
+    let a = unit(cross(d, if d[1].abs() < 0.95 { [0.0, 1.0, 0.0] } else { [0.0, 0.0, 1.0] }));
+    let b = cross(d, a);
+    let (sin, cos) = angle.sin_cos();
+    let (u, v) = (around.cos() * sin, around.sin() * sin);
+    unit(std::array::from_fn(|i| d[i] * cos + a[i] * u + b[i] * v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaning_turns_by_the_angle() {
+        for d in [[0.0, 1.0, 0.0], [0.6, -0.8, 0.0]] {
+            for around in [0.0, 1.0, 4.0] {
+                let to = lean(d, 0.7, around);
+                let dot: f32 = d.iter().zip(to).map(|(a, b)| a * b).sum();
+                assert!((dot - 0.7f32.cos()).abs() < 1e-5);
+            }
+        }
+    }
+}

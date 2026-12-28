@@ -10,16 +10,17 @@ use crate::World;
 use crate::types::*;
 
 /// Must match `abi_version` in `sim/exports.blood`.
-const ABI_VERSION: u32 = 5;
+const ABI_VERSION: u32 = 6;
 
 type BuildFn = unsafe extern "C" fn(
     *mut Env, *mut f32, usize, *mut f32, usize, *mut f32, usize, *mut u8, usize, *mut u8, usize,
-    *mut f32, usize, *mut f32, usize, *mut f32, usize,
+    *mut f32, usize, *mut f32, usize, *mut f32, usize, *mut f32, usize, *mut f32, usize,
+    *mut Patch, usize, *mut u8, usize,
 ) -> bool;
 type TickFn = unsafe extern "C" fn(
     *mut Env, *const Species, usize, *mut Plant, usize, *mut Node, usize, *mut Event, usize,
     *const f32, usize, *const f32, usize, *const u8, usize,
-    *mut f32, usize, *mut f32, usize, *mut f32, usize, *mut f32, usize, *mut f32, usize,
+    *mut f32, usize, *mut f32, usize, *mut f32, usize, *mut f32, usize, *mut f32, usize, *mut f32, usize, *mut f32, usize,
 ) -> bool;
 type SowFn = unsafe extern "C" fn(
     *const Env, *const Species, usize, *mut Plant, usize, *const f32, usize, u32, f32, f32, *const Genes,
@@ -103,7 +104,8 @@ pub fn build(w: &mut World) {
             &mut w.env, w.height.as_mut_ptr(), w.height.len(), w.table.as_mut_ptr(), w.table.len(),
             w.rock.as_mut_ptr(), w.rock.len(), w.zone.as_mut_ptr(), w.zone.len(), w.kind.as_mut_ptr(), w.kind.len(),
             w.water.as_mut_ptr(), w.water.len(), w.nitrogen.as_mut_ptr(), w.nitrogen.len(),
-            w.phosphorus.as_mut_ptr(), w.phosphorus.len(),
+            w.phosphorus.as_mut_ptr(), w.phosphorus.len(), w.potassium.as_mut_ptr(), w.potassium.len(),
+            w.carbon.as_mut_ptr(), w.carbon.len(), w.patches.as_mut_ptr(), w.patches.len(), w.patch.as_mut_ptr(), w.patch.len(),
         )
     };
     if !ok { refuse("build") }
@@ -116,7 +118,8 @@ pub fn tick(w: &mut World) {
             w.nodes.as_mut_ptr(), w.nodes.len(), w.events.as_mut_ptr(), w.events.len(),
             w.height.as_ptr(), w.height.len(), w.table.as_ptr(), w.table.len(), w.kind.as_ptr(), w.kind.len(),
             w.water.as_mut_ptr(), w.water.len(), w.nitrogen.as_mut_ptr(), w.nitrogen.len(),
-            w.phosphorus.as_mut_ptr(), w.phosphorus.len(), w.shade.as_mut_ptr(), w.shade.len(),
+            w.phosphorus.as_mut_ptr(), w.phosphorus.len(), w.potassium.as_mut_ptr(), w.potassium.len(),
+            w.carbon.as_mut_ptr(), w.carbon.len(), w.shade.as_mut_ptr(), w.shade.len(),
             w.light.as_mut_ptr(), w.light.len(),
         )
     };

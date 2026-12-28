@@ -2,7 +2,9 @@
 
 use bevy::prelude::*;
 use session::Game;
-use world::{NONE, part};
+use world::{NONE, part, soil};
+
+use crate::under::Cut;
 
 /// Where a ray meets the ground, if it does within 200 metres.
 pub fn ground_point(game: &Game, ray: Ray3d) -> Option<Vec3> {
@@ -25,6 +27,23 @@ pub fn ground_point(game: &Game, ray: Ray3d) -> Option<Vec3> {
         }
         above = now;
         far += step;
+    }
+    None
+}
+
+/// The point of the grid that a ray meets in the opened ground: a part of a patch in front of the cut, or else its face.
+pub fn grid_cell(game: &Game, cut: &Cut, ray: Ray3d) -> Option<usize> {
+    if !cut.open { return None }
+    let sim = &game.world;
+    let step = 0.08;
+    for k in 0..500 {
+        let p = ray.get_point(k as f32 * step);
+        if p.y < 0.0 { return None }
+        if p.x < 0.0 || p.z < 0.0 || p.x > sim.width() || p.z > sim.length() || p.y > sim.ground(p.x, p.z) { continue }
+        let i = sim.cell(p.x, p.y, p.z);
+        if sim.kind[i] == soil::AIR { continue }
+        if !cut.dug(p.x, p.z) { return Some(i) }
+        if sim.patch[i] != 0 { return Some(i) }
     }
     None
 }
@@ -60,6 +79,21 @@ pub fn nearest_node(game: &Game, ray: Ray3d, filter: PickFilter) -> Option<usize
         if gap < slack && score < best.0 { best = (score, Some(i)) }
     }
     best.1
+}
+
+/// The node of the player's plant whose bead a ray passes closest to. Beads are easier to hit than the pieces between.
+pub fn nearest_joint(game: &Game, ray: Ray3d, roots: bool) -> Option<usize> {
+    let sim = &game.world;
+    sim.live_nodes().iter().enumerate()
+        .filter(|(_, n)| n.plant == sim.env.player && (n.kind == part::SHOOT || roots && n.kind == part::ROOT))
+        .filter_map(|(i, n)| {
+            let to = vec3(n.x, n.y, n.z) - ray.origin;
+            let far = to.dot(*ray.direction);
+            let gap = (to - *ray.direction * far).length();
+            (far > 0.0 && gap < n.radius + 0.004 + far * 0.013).then_some((i, gap / far))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
 }
 
 /// Smallest distance between a ray and a segment, and how far along the ray it is.

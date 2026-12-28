@@ -50,6 +50,7 @@ pub struct Species {
     /// Nitrogen and phosphorus used for each square metre of leaf.
     pub need_n: f32,
     pub need_p: f32,
+    pub need_k: f32,
     /// Length of one new piece of shoot and root.
     pub shoot_step: f32,
     pub root_step: f32,
@@ -117,6 +118,9 @@ pub struct Plant {
     pub water: f32,
     pub nitrogen: f32,
     pub phosphorus: f32,
+    pub potassium: f32,
+    /// Carbon taken from the air and not yet built in. `sugar` is the sunlight a plant has caught.
+    pub carbon: f32,
     /// 0 to 1. The plant dies at 0.
     pub health: f32,
     /// 0 to 1: how well each need was met lately. The lowest one limits growth.
@@ -124,6 +128,7 @@ pub struct Plant {
     pub water_ok: f32,
     pub nitrogen_ok: f32,
     pub phosphorus_ok: f32,
+    pub potassium_ok: f32,
     pub leaf_area: f32,
     pub wood: f32,
     pub root_length: f32,
@@ -136,14 +141,8 @@ pub struct Plant {
     /// Sugar made and spent in the last tick.
     pub income: f32,
     pub upkeep: f32,
-    /// Where the player is steering: bit 0 steers shoots, bit 1 steers roots.
-    pub aim: u32,
-    pub shoot_aim_x: f32,
-    pub shoot_aim_y: f32,
-    pub shoot_aim_z: f32,
-    pub root_aim_x: f32,
-    pub root_aim_y: f32,
-    pub root_aim_z: f32,
+    /// 1 when somebody grows it piece by piece. Its ends wait for orders instead of growing by the genes.
+    pub manual: u32,
     // Working values, only meaningful inside a tick.
     pub w_shoot: f32,
     pub w_root: f32,
@@ -195,6 +194,8 @@ pub struct Node {
     pub saved: f32,
     /// Working value: sum of the squared radii of the children.
     pub pipe: f32,
+    /// Upgrades, 0 to 3. Each lets the piece split once more, and carry more leaves or drink more.
+    pub level: u32,
 }
 
 /// Something worth showing. `kind`: 1 sprouted, 2 became a sapling, 3 became an adult, 4 died, 5 branch broke,
@@ -211,6 +212,19 @@ pub struct Event {
 }
 
 /// The "no plant" and "no parent" index.
+/// A lens of ground that is rich in one thing. `kind` is the material that marks it, or 0 for an unused slot.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct Patch {
+    pub kind: u32,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    /// Half its width and half its height.
+    pub wide: f32,
+    pub tall: f32,
+}
+
 pub const NONE: u32 = u32::MAX;
 
 /// Values of `World::kind`.
@@ -220,6 +234,14 @@ pub mod soil {
     pub const SAND: u8 = 2;
     pub const PEAT: u8 = 3;
     pub const ROCK: u8 = 4;
+    pub const CLAY: u8 = 5;
+    pub const GRAVEL: u8 = 6;
+    /// Open water: a pond above ground, a spring below.
+    pub const WATER: u8 = 7;
+    /// Minerals rich in nitrogen, phosphorus and potassium.
+    pub const NITRATE: u8 = 8;
+    pub const PHOSPHATE: u8 = 9;
+    pub const POTASH: u8 = 10;
 }
 
 /// Values of `Plant::stage`.

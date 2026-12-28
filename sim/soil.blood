@@ -5,13 +5,13 @@ namespace plantsim.soil
 
 /// Most water that stays put against gravity. Sand holds little, peat a lot.
 fn holds(kind: u8) -> f32 {
-    if kind == plantsim.SOIL_SAND { 0.18 } else if kind == plantsim.SOIL_PEAT { 0.75 } else { 0.42 }
+    if kind == plantsim.SOIL_SAND { 0.18 } else if kind == plantsim.SOIL_GRAVEL { 0.10 } else if kind == plantsim.SOIL_CLAY { 0.62 } else if kind == plantsim.SOIL_PEAT { 0.75 } else { 0.42 }
 }
 
 /// Rain, drainage, evaporation and slow renewal, for `hours` hours at once. `height`, `table` and `rock`
 /// have one entry a column.
 pub fn update(env: plantsim.Env, height: [f32], table: [f32], kind: [u8],
-              mut water: [f32], mut nitrogen: [f32], mut phosphorus: [f32], hours: f32) {
+              mut water: [f32], mut nitrogen: [f32], mut phosphorus: [f32], mut potassium: [f32], hours: f32) {
     let nx = env.nx.to_u64()
     let nz = env.nz.to_u64()
     let layer = nx * nz
@@ -22,7 +22,10 @@ pub fn update(env: plantsim.Env, height: [f32], table: [f32], kind: [u8],
         for y in 1..=surface {
             let i = c + layer * y
             let k = kind[i]
-            if k != plantsim.SOIL_ROCK && k != plantsim.SOIL_AIR {
+            if k == plantsim.SOIL_WATER {
+                // A spring fills up again.
+                water[i] += (1.0 - water[i]) * std.num.min(0.05 * hours, 1.0)
+            } else if k != plantsim.SOIL_ROCK && k != plantsim.SOIL_AIR {
                 let wy = (y.to_f32() + 0.5) * env.cell
                 if wy < table[c] {
                     water[i] += (1.0 - water[i]) * 0.5
@@ -33,7 +36,7 @@ pub fn update(env: plantsim.Env, height: [f32], table: [f32], kind: [u8],
                         if k == plantsim.SOIL_SAND { water[i] -= std.num.max(water[i] - 0.15, 0.0) * 0.15 }
                     } else {
                         let hold = holds(k)
-                        let fast: f32 = if k == plantsim.SOIL_SAND { 0.35 } else { 0.14 }
+                        let fast: f32 = if k == plantsim.SOIL_SAND || k == plantsim.SOIL_GRAVEL { 0.35 } else if k == plantsim.SOIL_CLAY { 0.05 } else { 0.14 }
                         let extra = water[i] - hold
                         if extra > 0.0 {
                             let fall = std.num.min(extra * std.num.min(fast * hours, 0.9), 1.0 - water[under])
@@ -64,7 +67,7 @@ pub fn update(env: plantsim.Env, height: [f32], table: [f32], kind: [u8],
             let grassy = kind[s] == plantsim.SOIL_LOAM
             let sandy = kind[s] == plantsim.SOIL_SAND
             let soaks: f32 = if grassy { 0.05 } else if sandy { 0.06 } else { 0.075 }
-            let thirsty: f32 = if grassy { 2.6 } else if sandy { 1.85 } else { 1.0 }
+            let thirsty: f32 = if grassy { 3.4 } else if sandy { 1.85 } else { 1.0 }
             water[s] = std.num.min(water[s] + env.rain * soaks * hours, 1.0)
             for d in 0u64..3u64 {
                 if surface > d {
@@ -73,8 +76,11 @@ pub fn update(env: plantsim.Env, height: [f32], table: [f32], kind: [u8],
                         let share: f32 = if d == 0 { 0.016 } else if d == 1 { 0.007 } else { 0.003 }
                         water[i] = water[i] * (1.0 - std.num.min(share * thirsty * (0.2 + env.daylight) * hours * env.harshness, 0.5))
                         let litter: f32 = if d == 0 { 1.0 } else if d == 1 { 0.5 } else { 0.2 }
+                        // The grass takes most of what rots.
+                        if grassy { litter *= 0.35 }
                         nitrogen[i] += 0.0006 * litter * hours * plantsim.clamp(1.0 - nitrogen[i], 0.0, 1.0)
                         phosphorus[i] += 0.0004 * litter * hours * plantsim.clamp(1.0 - phosphorus[i], 0.0, 1.0)
+                        potassium[i] += 0.0004 * litter * hours * plantsim.clamp(1.0 - potassium[i], 0.0, 1.0)
                     }
                 }
             }
@@ -94,11 +100,16 @@ test "rain soaks in and nothing goes below zero" {
     let water = Vec.filled<f32>(cells, 0.0)
     let n = Vec.filled<f32>(cells, 0.0)
     let p = Vec.filled<f32>(cells, 0.0)
-    plantsim.terrain.build(env, mut height, mut table, mut rock, mut zone, mut kind, mut water, mut n, mut p)
+    let k = Vec.filled<f32>(cells, 0.0)
+    let air = Vec.filled<f32>(cells, 0.0)
+    let patches = Vec.filled<plantsim.Patch>(8, plantsim.Patch { kind: 0, x: 0.0, y: 0.0, z: 0.0, wide: 0.0, tall: 0.0 })
+    let patch = Vec.filled<u8>(cells, 0)
+    plantsim.terrain.build(env, mut height, mut table, mut rock, mut zone, mut kind, mut water, mut n, mut p, mut k, mut air, mut patches, mut patch)
+    assert patches[0].kind != 0
     let before: f32 = 0.0
     for w in water { before += w }
     env.rain = 1.0
-    for _ in 0..20 { update(env, height, table, kind, mut water, mut n, mut p, 1.0) }
+    for _ in 0..20 { update(env, height, table, kind, mut water, mut n, mut p, mut k, 1.0) }
     let after: f32 = 0.0
     for w in water {
         assert w >= 0.0 && w <= 1.0001

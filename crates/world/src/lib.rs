@@ -1,11 +1,13 @@
 //! The living world. This crate owns the memory, and the Blood code in `sim/` decides what happens in it.
 
+mod player;
 mod save;
 mod sim;
 mod species;
 pub mod trial;
 mod types;
 
+pub use player::{Amounts, Move, Refusal, MOST_LEVEL};
 pub use sim::check as check_simulation;
 pub use species::{Habitat, SpeciesInfo, species};
 pub use types::*;
@@ -21,6 +23,9 @@ pub const FOREST_AGE_MAX: u32 = 90;
 pub const GOAL: u32 = 10;
 /// Most plants alive at once.
 pub const PLANT_SLOTS: usize = 320;
+
+/// Most patches of minerals and springs in a world.
+pub const PATCHES: usize = 255;
 
 /// Metres around the player's seed that are free of young plants.
 const CLEARING: f32 = 3.0;
@@ -67,8 +72,14 @@ pub struct World {
     pub water: Vec<f32>,
     pub nitrogen: Vec<f32>,
     pub phosphorus: Vec<f32>,
+    pub potassium: Vec<f32>,
+    /// Carbon dioxide in the air, 1 being normal.
+    pub carbon: Vec<f32>,
+    /// Which patch a cell belongs to, as its index plus 1.
+    pub patch: Vec<u8>,
     pub shade: Vec<f32>,
     pub light: Vec<f32>,
+    pub patches: Vec<Patch>,
 }
 
 impl World {
@@ -94,6 +105,10 @@ impl World {
             water: vec![0.0; cells],
             nitrogen: vec![0.0; cells],
             phosphorus: vec![0.0; cells],
+            potassium: vec![0.0; cells],
+            carbon: vec![0.0; cells],
+            patch: vec![0; cells],
+            patches: vec![Patch::default(); PATCHES],
             shade: vec![0.0; cells],
             light: vec![1.0; cells],
         };
@@ -108,7 +123,7 @@ impl World {
         let mut world = Self::new(seed, size);
         world.plant_forest();
         if !world.mature(&mut progress) { return None }
-        world.plant_player(player_species, Genes::EVEN);
+        world.plant_player(player_species);
         Some(world)
     }
 
@@ -149,6 +164,7 @@ impl World {
                 let (px, pz) = (x + a * 3.0 - 1.5, z + b * 3.0 - 1.5);
                 if self.chance(x as u32 + 91, z as u32 + 57) < 0.72
                     && let Some(kind) = self.native_at(px, pz)
+                    && self.open_at(px, pz)
                 {
                     let mut genes = patterns[kind as usize].to_array();
                     for (i, gene) in genes.iter_mut().enumerate() {
@@ -165,7 +181,9 @@ impl World {
     }
 
     /// Puts the player's seed in its habitat, in a gap with light, within sight of a mature tree of its kind.
-    pub fn plant_player(&mut self, kind: u32, genes: Genes) {
+    pub fn plant_player(&mut self, kind: u32) {
+        // Its seedlings are left to themselves, and grow the way their kind does.
+        let genes = species()[kind as usize].genes;
         let (x, z) = self.player_spot(kind);
         // The seed lands in a clearing, so young plants close by make way.
         for i in 0..self.plants.len() {
@@ -186,6 +204,10 @@ impl World {
             slot
         };
         self.env.player = slot;
+        let me = &mut self.plants[slot as usize];
+        me.manual = 1;
+        me.sugar = me.sugar.max(16.0);
+        me.carbon = me.carbon.max(10.0);
         self.env.established = 0;
     }
 
@@ -198,7 +220,7 @@ impl World {
                 if !inside || dx * dx + dz * dz > 16 { continue }
                 for down in 0..3 {
                     let cell = self.cell(px, self.ground(px, pz) - 0.25 - down as f32 * self.env.cell, pz);
-                    if !matches!(self.kind[cell], soil::AIR | soil::ROCK) { self.water[cell] = self.water[cell].max(0.5) }
+                    if !matches!(self.kind[cell], soil::AIR | soil::ROCK | soil::WATER) { self.water[cell] = self.water[cell].max(0.5) }
                 }
             }
         }
@@ -219,6 +241,7 @@ impl World {
             let mut x = 2.0;
             while x < self.width() - 2.0 {
                 let native = self.native_at(x, z) == Some(kind);
+                if !self.open_at(x, z) { x += 0.75; continue }
                 // Its own seeds should land on good ground too.
                 let around = [(-6.0, 0.0), (6.0, 0.0), (0.0, -6.0), (0.0, 6.0)]
                     .iter()
@@ -303,24 +326,15 @@ impl World {
         true
     }
 
-    /// Wakes a bud on the player's plant so that a new branch or root grows there.
-    pub fn wake_bud(&mut self, node: usize) -> bool {
-        let player = self.env.player;
-        match self.nodes[..self.env.node_count as usize].get_mut(node) {
-            Some(n) if n.plant == player && n.kind != part::REMOVED && n.tip == 0 => {
-                n.tip = 1;
-                n.food = n.food.max(0.6);
-                n.born = self.env.tick;
-                true
-            }
-            _ => false,
-        }
-    }
-
     /// The species whose habitat covers this point.
     pub fn native_at(&self, x: f32, z: f32) -> Option<u32> {
         let zone = self.zone[self.column(x, z)];
         species().iter().position(|s| s.habitat as u8 == zone).map(|i| i as u32)
+    }
+
+    /// Whether a seed can lie here: no pond and no boulder.
+    fn open_at(&self, x: f32, z: f32) -> bool {
+        self.kind[self.cell(x, self.ground(x, z) + self.env.cell * 0.6, z)] == soil::AIR
     }
 
     pub fn column(&self, x: f32, z: f32) -> usize {

@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use session::{Clock, Game, Overlay, View};
-use world::{DAY, NONE, Outcome, Plant, World, event, stage};
+use world::{Amounts, DAY, Move, NONE, Outcome, Patch, Plant, Refusal, World, event, stage};
 
 use crate::{
     menu::Choice,
@@ -41,6 +41,11 @@ pub struct Facts {
     pub limiting: Option<Need>,
     pub danger: Option<Danger>,
     pub picked: Option<Picked>,
+    /// Where new growth goes, in radians.
+    pub angle: f32,
+    pub turn: f32,
+    /// What the mouse points at underground.
+    pub ground: Option<Ground>,
     /// The cut waits for the player to say yes.
     pub confirm_cut: bool,
 
@@ -49,12 +54,39 @@ pub struct Facts {
     pub teacher_alive: bool,
 }
 
-/// The picked piece of the player's plant.
+/// A move, what it costs, and why it can't be made now.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Offer {
+    pub cost: Amounts,
+    pub refused: Option<Refusal>,
+}
+
+/// A point of the grid.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Ground {
+    pub kind: u8,
+    pub depth: f32,
+    pub point: Amounts,
+    pub patch: Option<GroundPatch>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct GroundPatch {
+    pub wide: f32,
+    pub holds: Amounts,
+}
+
+/// The picked node of the player's plant.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Picked {
     pub node: usize,
     pub is_root: bool,
-    pub growing: bool,
+    pub level: u32,
+    /// Runs that can still start here.
+    pub forks: u32,
+    pub extend: Offer,
+    pub split: Offer,
+    pub upgrade: Offer,
     /// The first piece of the stem or the roots, which can't be cut.
     pub is_base: bool,
     pub leaf_beyond: f32,
@@ -75,17 +107,17 @@ pub struct Other {
 #[derive(Resource)]
 pub struct Story {
     /// Hours in which each need held the plant back, in the order of `words::NEEDS`.
-    limited: [u32; 4],
+    limited: [u32; 5],
     last_health: f32,
     health_loss: f32,
     /// The last shape while alive, because dead plants fall apart.
     pub shape: Shape,
-    pub adults: Option<[f32; 8]>,
+    pub adults: Option<Shape>,
 }
 
 impl Default for Story {
     fn default() -> Self {
-        Self { limited: [0; 4], last_health: 1.0, health_loss: 0.0, shape: Shape::default(), adults: None }
+        Self { limited: [0; 5], last_health: 1.0, health_loss: 0.0, shape: Shape::default(), adults: None }
     }
 }
 
@@ -105,8 +137,8 @@ impl Story {
 }
 
 /// How well each need is met, in the order of `words::NEEDS`.
-pub fn met(p: &Plant) -> [f32; 4] {
-    [p.light_ok, p.water_ok, p.nitrogen_ok, p.phosphorus_ok]
+pub fn met(p: &Plant) -> [f32; 5] {
+    [p.light_ok, p.water_ok, p.nitrogen_ok, p.phosphorus_ok, p.potassium_ok]
 }
 
 /// Real seconds between measurements of whole plants, which read every node.
@@ -117,6 +149,8 @@ pub struct Measured {
     revision: u64,
     inspected: Option<u32>,
     picked: Option<usize>,
+    aim: (f32, f32),
+    pointed: Option<usize>,
     wait: f32,
 }
 
@@ -173,15 +207,21 @@ pub fn gather(
         last.inspected = view.inspected;
         if me.is_alive() {
             story.shape = Shape::of(world, env.player);
-            story.adults = shape::adult_genes(world, me.species);
+            story.adults = shape::adult_shape(world, me.species);
         }
         facts.shape = story.shape;
         facts.teacher_alive = shape::teachers(world, me.species).next().is_some();
         facts.other = view.inspected.and_then(|id| inspect(world, id));
     }
-    if ticked || view.picked != last.picked || game.is_changed() {
-        last.picked = view.picked;
-        facts.picked = view.picked.and_then(|node| picked(world, node));
+    let aim = (picking.angle, picking.turn);
+    (facts.angle, facts.turn) = aim;
+    if ticked || view.picked != last.picked || aim != last.aim || game.is_changed() {
+        (last.picked, last.aim) = (view.picked, aim);
+        facts.picked = view.picked.and_then(|node| picked(world, node, aim));
+    }
+    if ticked || view.pointed != last.pointed {
+        last.pointed = view.pointed;
+        facts.ground = view.pointed.map(|cell| ground(world, cell));
     }
     last.revision = game.revision;
 
@@ -211,16 +251,31 @@ fn inspect(world: &World, id: u32) -> Option<Other> {
     })
 }
 
-fn picked(world: &World, node: usize) -> Option<Picked> {
+fn picked(world: &World, node: usize, (angle, turn): (f32, f32)) -> Option<Picked> {
     let n = world.live_nodes().get(node)?;
+    let offer = |what| Offer { cost: world.cost(node, what), refused: world.check(node, what).err() };
     Some(Picked {
         node,
         is_root: n.kind == world::part::ROOT,
-        growing: n.tip == 1,
+        level: n.level,
+        forks: world.free_forks(node),
+        extend: offer(Move::Extend { angle, turn }),
+        split: offer(Move::Split { angle, turn }),
+        upgrade: offer(Move::Upgrade),
         is_base: n.parent == NONE,
         leaf_beyond: n.load,
         cut: shape::cut(world, node),
     })
+}
+
+fn ground(world: &World, cell: usize) -> Ground {
+    let (nx, nz) = (world.env.nx as usize, world.env.nz as usize);
+    let height = (cell / nx / nz) as f32 * world.env.cell + world.env.cell * 0.5;
+    let patch = (world.patch[cell] as usize).checked_sub(1).map(|i| {
+        let Patch { wide, .. } = world.patches[i];
+        GroundPatch { wide, holds: world.patch_holds(i) }
+    });
+    Ground { kind: world.kind[cell], depth: (world.height[cell % (nx * nz)] - height).max(0.0), point: world.cell_holds(cell), patch }
 }
 
 /// Whether an event is about the player's plant itself.
@@ -241,7 +296,7 @@ mod tests {
     fn the_story_remembers_what_limited_most() {
         let mut story = Story::default();
         assert_eq!(story.most_limiting(), None);
-        let mut p = Plant { stage: stage::SEEDLING, health: 1.0, light_ok: 1.0, water_ok: 0.2, nitrogen_ok: 1.0, phosphorus_ok: 1.0, ..default() };
+        let mut p = Plant { stage: stage::SEEDLING, health: 1.0, light_ok: 1.0, water_ok: 0.2, nitrogen_ok: 1.0, phosphorus_ok: 1.0, potassium_ok: 1.0, ..default() };
         for _ in 0..5 { story.hour(&p) }
         p.water_ok = 1.0;
         p.light_ok = 0.3;
