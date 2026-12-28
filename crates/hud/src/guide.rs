@@ -22,7 +22,7 @@ const STEPS: [Step; 6] = [
     Step {
         title: "You are a seed",
         words: "You sprout tomorrow morning. Until then, hold the right mouse button and drag to look around, and scroll to move closer.",
-        done: |_, _, _| false,
+        done: |f, _, _| f.me.stage != world::stage::SEED,
     },
     Step {
         title: "Meet an old tree of your kind",

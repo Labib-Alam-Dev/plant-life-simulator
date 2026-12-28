@@ -112,7 +112,7 @@ fn hours_lived(f: &Facts, o: &Other) -> u32 {
 }
 
 fn differences(f: &Facts) -> Vec<Difference> {
-    f.other.as_ref().filter(|o| o.same_kind).map(|o| words::compare(&f.shape, &o.shape)).unwrap_or_default()
+    f.other.as_ref().filter(|o| o.same_kind).map(|o| words::compare(&f.me.genes.to_array(), &o.plant.genes.to_array())).unwrap_or_default()
 }
 
 fn has_line(f: &Facts, i: usize) -> bool {
@@ -122,8 +122,7 @@ fn has_line(f: &Facts, i: usize) -> bool {
 fn line(f: &Facts, i: usize) -> String {
     match differences(f).get(i) {
         Some(d) => format!("{} ({})", words::difference(d), words::SETTINGS[d.setting].name),
-        None if !f.shape.roots_formed => "Yours is too young to compare. Look at where this tree's roots run, and start the same way.".into(),
-        None => "Yours is built much the same way.".into(),
+        None => "Your sliders make you grow the way it does.".into(),
     }
 }
 

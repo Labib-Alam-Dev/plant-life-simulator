@@ -14,6 +14,9 @@ pub use types::*;
 pub const DAY: u32 = 24;
 /// Days the forest grows before the player's seed is planted.
 pub const FOREST_AGE: u32 = 50;
+/// It grows on until every species has this many adults to learn from, but no longer than `FOREST_AGE_MAX` days.
+pub const TEACHERS: usize = 3;
+pub const FOREST_AGE_MAX: u32 = 90;
 /// Saplings the player needs to win.
 pub const GOAL: u32 = 10;
 /// Most plants alive at once.
@@ -99,18 +102,31 @@ impl World {
         world
     }
 
-    /// A forest that has already grown for `FOREST_AGE` days, with the player's seed just planted in it.
-    /// `progress` hears how far along it is, from 0 to 1, and answers whether to go on.
-    pub fn new_game(seed: u32, player_species: u32, size: Size, mut progress: impl FnMut(f32) -> bool) -> Option<Self> {
+    /// A grown forest with the player's seed just planted in it. `progress` hears how many days it has grown,
+    /// and answers whether to go on.
+    pub fn new_game(seed: u32, player_species: u32, size: Size, mut progress: impl FnMut(u32) -> bool) -> Option<Self> {
         let mut world = Self::new(seed, size);
         world.plant_forest();
-        let ticks = FOREST_AGE * DAY + 5;
-        for t in 0..ticks {
-            world.tick();
-            if !progress(t as f32 / ticks as f32) { return None }
-        }
+        if !world.mature(&mut progress) { return None }
         world.plant_player(player_species, Genes::EVEN);
         Some(world)
+    }
+
+    /// Lets a new forest grow up. Returns false when `progress` stopped it.
+    pub fn mature(&mut self, progress: &mut impl FnMut(u32) -> bool) -> bool {
+        let grown = |world: &Self| (0..world.species.len()).all(|k| {
+            world.plants.iter().filter(|p| p.species as usize == k && p.stage == stage::ADULT).count() >= TEACHERS
+        });
+        for day in 0..FOREST_AGE_MAX {
+            if day >= FOREST_AGE && grown(self) { break }
+            for _ in 0..DAY {
+                self.tick();
+                if !progress(day) { return false }
+            }
+        }
+        // The player's seed lands early in the morning.
+        for _ in 0..5 { self.tick() }
+        true
     }
 
     /// Sows founders of every species across the land that suits them.

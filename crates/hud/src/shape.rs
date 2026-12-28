@@ -41,19 +41,11 @@ impl Shape {
     }
 }
 
-/// The average shape of the living adults of a species that aren't the player or its children.
-pub fn adults(world: &World, species: u32) -> Option<Shape> {
-    let shapes: Vec<Shape> = teachers(world, species).map(|(id, _)| Shape::of(world, id)).collect();
-    if shapes.is_empty() { return None }
-    let mean = |f: fn(&Shape) -> f32| shapes.iter().map(f).sum::<f32>() / shapes.len() as f32;
-    Some(Shape {
-        root_slope: mean(|s| s.root_slope),
-        root_share: mean(|s| s.root_share),
-        crown_slope: mean(|s| s.crown_slope),
-        bareness: mean(|s| s.bareness),
-        roots_formed: true,
-        crown_formed: true,
-    })
+/// The average way of growing of the living adults of a species that aren't the player or its children.
+pub fn adult_genes(world: &World, species: u32) -> Option<[f32; 8]> {
+    let genes: Vec<[f32; 8]> = teachers(world, species).map(|(_, p)| p.genes.to_array()).collect();
+    if genes.is_empty() { return None }
+    Some(std::array::from_fn(|i| genes.iter().map(|g| g[i]).sum::<f32>() / genes.len() as f32))
 }
 
 /// Living wild adults of a species, with their slots.

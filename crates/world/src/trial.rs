@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::{DAY, FOREST_AGE, Genes, Outcome, Size, World, species};
+use crate::{DAY, Genes, Outcome, Size, World, species};
 
 /// How one computer player's game ended.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -26,7 +26,7 @@ pub fn forest(seed: u32, size: Size) -> World {
 pub fn forest_with(seed: u32, size: Size, genes: &[Genes]) -> World {
     let mut world = World::new(seed, size);
     world.plant_forest_with(genes);
-    for _ in 0..FOREST_AGE * DAY + 5 { world.tick() }
+    world.mature(&mut |_| true);
     world
 }
 

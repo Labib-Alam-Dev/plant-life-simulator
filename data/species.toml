@@ -52,9 +52,9 @@ branch_angle = 1.25
 wood_cost = 255.0
 wood_strength = 1.2
 flood_tolerance = 0.15
-fruit_cost = 3.8
+fruit_cost = 3.0
 seed_sugar = 6.0
-seed_drift = 0.30
+seed_drift = 0.36
 adult_leaf = 13.0
 [species.genes]
 roots = 0.62

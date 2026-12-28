@@ -25,6 +25,7 @@ const STOPS: [Stop; 8] = [
     ("roots", Some(0), 14.0, 13, 0, true),
 ];
 const SETTLE: f32 = 4.0;
+const SAVE: f32 = 1.5;
 const MEASURE: f32 = 6.0;
 
 #[derive(Resource)]
@@ -33,6 +34,7 @@ struct Tour {
     stop: usize,
     clock: f32,
     arrived: bool,
+    shot: bool,
     frames: Vec<f32>,
 }
 
@@ -52,7 +54,7 @@ fn main() {
             ..default()
         }))
         .add_plugins((session::SessionPlugin, scene::ScenePlugin, hud::HudPlugin))
-        .insert_resource(Tour { folder, stop: 0, clock: 0.0, arrived: false, frames: Vec::new() })
+        .insert_resource(Tour { folder, stop: 0, clock: 0.0, arrived: false, shot: false, frames: Vec::new() })
         .add_systems(Startup, move |mut orders: MessageWriter<Command>| {
             orders.write(Command::Start { seed, species: 0 });
         })
@@ -88,11 +90,12 @@ fn visit(
         let plant = game.world.plants[index.unwrap_or(player)];
         camera.fly_to(vec3(plant.x, plant.y + plant.height * 0.45, plant.z), distance);
         camera.jump();
-        *clock = Clock { speed, ..default() };
+        // The hour stays put until the picture is taken.
+        *clock = Clock { speed, paused: true, ..default() };
         view.underground = under;
         view.overlay = Overlay::Soil;
         view.inspected = Some(index.unwrap_or(player) as u32);
-        (tour.arrived, tour.clock) = (true, 0.0);
+        (tour.arrived, tour.shot, tour.clock) = (true, false, 0.0);
         tour.frames.clear();
         return;
     }
@@ -100,8 +103,15 @@ fn visit(
     if tour.clock == 0.0 && !(ready.0.is_ready() && ready.1.is_ready()) { return }
     tour.clock += time.delta_secs();
     if tour.clock < SETTLE { return }
+    if !tour.shot {
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(tour.folder.join(format!("{name}.png"))));
+        tour.shot = true;
+    }
+    // Saving the picture must not count as a slow frame.
+    if tour.clock < SETTLE + SAVE { return }
+    clock.paused = false;
     tour.frames.push(time.delta_secs() * 1000.0);
-    if tour.clock < SETTLE + MEASURE { return }
+    if tour.clock < SETTLE + SAVE + MEASURE { return }
     tour.frames.sort_by(f32::total_cmp);
     let count = tour.frames.len();
     let at = |share: f32| tour.frames[((count - 1) as f32 * share) as usize];
@@ -110,7 +120,6 @@ fn visit(
         "{name:9} middle {:5.1} ms ({:3.0} fps)  slowest 1% {:5.1} ms  worst {:5.1} ms  {nodes} pieces, triangles {:?}",
         at(0.5), 1000.0 / at(0.5), at(0.99), at(1.0), ready.0.triangles(),
     );
-    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(tour.folder.join(format!("{name}.png"))));
     tour.stop += 1;
     tour.arrived = false;
 }

@@ -170,24 +170,13 @@ pub struct Difference {
     size: f32,
 }
 
-/// Compares how two plants are built, whatever their size. The largest difference comes first.
-pub fn compare(you: &Shape, them: &Shape) -> Vec<Difference> {
-    let both = |f: fn(&Shape) -> bool| f(you) && f(them);
-    let mut found = Vec::new();
-    let mut look = |setting, ready, them: f32, you: f32, slack: f32| {
-        let size = (them.max(0.01) / you.max(0.01)).ln();
-        if ready && size.abs() > slack {
-            found.push(Difference { setting, more: size > 0.0, much: size.abs() > 0.7, size: size.abs() });
-        }
-    };
-    let roots = both(|s| s.roots_formed);
-    // Every root starts out steep, so past a point steeper says nothing. The offset keeps small slopes from looking far apart.
-    let depth = |s: &Shape| s.root_slope.min(1.2) + 0.3;
-    look(2, roots, depth(them), depth(you), 0.5);
-    look(0, roots, them.root_share, you.root_share, 0.5);
-    let crowns = both(|s| s.crown_formed);
-    look(4, crowns, them.crown_slope, you.crown_slope, 0.4);
-    look(1, crowns || roots, you.bareness, them.bareness, 0.5);
+/// Compares how two plants grow. The largest difference comes first. Measured shapes would mislead here, because
+/// a young plant doesn't look like an old one even when it grows the same way.
+pub fn compare(you: &[f32; 8], them: &[f32; 8]) -> Vec<Difference> {
+    let mut found: Vec<Difference> = you.iter().zip(them).enumerate()
+        .map(|(setting, (you, them))| Difference { setting, more: them > you, much: (them - you).abs() > 0.25, size: (them - you).abs() })
+        .filter(|d| d.size > 0.1)
+        .collect();
     found.sort_by(|a, b| b.size.total_cmp(&a.size));
     found
 }
@@ -195,14 +184,22 @@ pub fn compare(you: &Shape, them: &Shape) -> Vec<Difference> {
 pub fn difference(d: &Difference) -> String {
     let much = if d.much { "much " } else { "a bit " };
     match (d.setting, d.more) {
-        (2, true) => format!("Its roots go {much}deeper than yours for its size."),
-        (2, false) => format!("Its roots stay {much}shallower and wider than yours for its size."),
-        (0, true) => format!("It has {much}more root for its leaves than you."),
-        (0, false) => format!("It has {much}less root for its leaves than you."),
-        (4, true) => format!("Its crown is {much}taller and narrower than yours."),
-        (4, false) => format!("Its crown is {much}wider than yours for its height."),
-        (_, true) => format!("It has {much}more leaves on its wood than you."),
-        (_, false) => format!("It has {much}fewer leaves on its wood than you."),
+        (0, true) => format!("It puts {much}more of its growth into roots than you do."),
+        (0, false) => format!("It puts {much}more of its growth into shoots and leaves than you do."),
+        (1, true) => format!("It grows {much}more leaves on its wood than you do."),
+        (1, false) => format!("It grows {much}more wood under its leaves than you do."),
+        (2, true) => format!("It sends its roots {much}deeper than you do."),
+        (2, false) => format!("It keeps its roots {much}shallower and wider than you do."),
+        (3, true) => format!("Its roots fork {much}more often than yours."),
+        (3, false) => format!("Its roots fork {much}less and reach further than yours."),
+        (4, true) => format!("It grows {much}taller and narrower than you do."),
+        (4, false) => format!("It grows {much}wider for its height than you do."),
+        (5, true) => format!("Its shoots branch {much}more than yours."),
+        (5, false) => format!("Its shoots branch {much}less than yours."),
+        (6, true) => format!("It puts {much}more sugar into fruit than you do."),
+        (6, false) => format!("It puts {much}less sugar into fruit than you do."),
+        (_, true) => format!("It keeps {much}more sugar in store than you do."),
+        (_, false) => format!("It keeps {much}less sugar in store than you do."),
     }
 }
 
@@ -328,26 +325,12 @@ pub fn short_death(why: u32) -> &'static str {
 }
 
 /// One thing to try next time, from comparing the plant with adults of its kind.
-pub fn lesson(you: &Shape, adults: Option<&Shape>, home: Habitat) -> String {
-    let found = adults.map(|them| compare(you, them)).unwrap_or_default();
-    let Some(d) = found.first() else {
-        return if you.roots_formed && adults.is_some() {
-            "It was built much like the mature trees of its kind. Try steering its roots to better soil, or keep more sugar saved.".into()
-        } else {
-            habitat_lesson(home).into()
-        };
-    };
-    let what = match (d.setting, d.more) {
-        (2, true) => "roots go deeper",
-        (2, false) => "roots stay shallower and spread wider",
-        (0, true) => "roots take a bigger share of growth",
-        (0, false) => "leaves and shoots take a bigger share of growth",
-        (4, true) => "crowns grow taller and narrower",
-        (4, false) => "crowns grow wider",
-        (_, true) => "branches carry more leaves",
-        (_, false) => "wood takes a bigger share than leaves",
-    };
-    format!("In mature trees of its kind, {what}. Next time, move {}.", nudge(d))
+pub fn lesson(you: &[f32; 8], adults: Option<&[f32; 8]>, home: Habitat) -> String {
+    let Some(them) = adults else { return habitat_lesson(home).into() };
+    match compare(you, them).first() {
+        Some(d) => format!("Look at a mature tree of its kind. {} Next time, move {}.", difference(d).replace("you do", "yours did").replace("than yours.", "than yours did."), nudge(d)),
+        None => "It grew the way the mature trees of its kind do. Try steering its roots to better soil, or its shoots to more light.".into(),
+    }
 }
 
 #[cfg(test)]
@@ -375,26 +358,27 @@ mod tests {
 
     #[test]
     fn comparison_names_the_largest_difference_first() {
-        let you = Shape { root_share: 3.0, ..WIDE };
-        let found = compare(&you, &DEEP);
+        let (mut you, mut them) = ([0.5; 8], [0.5; 8]);
+        (you[2], them[2], them[0]) = (0.2, 0.7, 0.65);
+        let found = compare(&you, &them);
         assert_eq!((found[0].setting, found[0].more, found[0].much), (2, true, true));
         assert_eq!(found[1].setting, 0);
-        assert_eq!(difference(&found[0]), "Its roots go much deeper than yours for its size.");
+        assert_eq!(difference(&found[0]), "It sends its roots much deeper than you do.");
         assert_eq!(nudge(&found[0]), "\"Root depth\" towards \"Go deep\"");
     }
 
     #[test]
-    fn like_plants_and_seedlings_show_no_difference() {
-        assert!(compare(&DEEP, &DEEP).is_empty());
-        let seedling = Shape { roots_formed: false, crown_formed: false, ..WIDE };
-        assert!(compare(&seedling, &DEEP).is_empty());
+    fn plants_that_grow_alike_show_no_difference() {
+        assert!(compare(&[0.5; 8], &[0.55; 8]).is_empty());
     }
 
     #[test]
     fn the_lesson_follows_the_comparison() {
-        assert!(lesson(&DEEP, Some(&WIDE), Habitat::Sand).contains("shallower"));
-        assert!(lesson(&WIDE, Some(&WIDE), Habitat::Sand).contains("built much like"));
-        assert!(lesson(&WIDE, None, Habitat::Sand).contains("Rock"));
+        let mut wide = [0.5; 8];
+        wide[2] = 0.1;
+        assert!(lesson(&[0.5; 8], Some(&wide), Habitat::Sand).contains("shallower"));
+        assert!(lesson(&wide, Some(&wide), Habitat::Sand).contains("grew the way"));
+        assert!(lesson(&wide, None, Habitat::Sand).contains("Rock"));
     }
 
     #[test]

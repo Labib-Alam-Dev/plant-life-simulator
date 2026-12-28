@@ -14,7 +14,7 @@ pub const SPEEDS: [f32; 5] = [1.0, 2.0, 4.0, 10.0, 25.0];
 pub enum Screen {
     #[default]
     Menu,
-    /// The forest is growing in the background. `Loading::progress` says how far it is.
+    /// The forest is growing in the background. `Loading::day` says how far it is.
     Growing,
     Playing,
 }
@@ -85,14 +85,15 @@ pub struct Notice(pub String);
 
 #[derive(Resource)]
 pub struct Loading {
-    progress: Arc<AtomicU32>,
+    day: Arc<AtomicU32>,
     result: Arc<Mutex<Option<World>>>,
     seed: u32,
 }
 
 impl Loading {
-    pub fn progress(&self) -> f32 {
-        f32::from_bits(self.progress.load(Ordering::Relaxed))
+    /// Days that the forest has grown so far.
+    pub fn day(&self) -> u32 {
+        self.day.load(Ordering::Relaxed)
     }
 }
 
@@ -135,11 +136,11 @@ fn commands(
     for order in orders.read() {
         match order {
             Command::Start { seed, species } => {
-                let loading = Loading { progress: default(), result: default(), seed: *seed };
-                let (progress, result, seed, species) = (Arc::downgrade(&loading.progress), loading.result.clone(), *seed, *species);
+                let loading = Loading { day: default(), result: default(), seed: *seed };
+                let (day, result, seed, species) = (Arc::downgrade(&loading.day), loading.result.clone(), *seed, *species);
                 std::thread::spawn(move || {
                     // Dropping `Loading` stops the work.
-                    let hear = |p: f32| progress.upgrade().map(|slot| slot.store(p.to_bits(), Ordering::Relaxed)).is_some();
+                    let hear = |now| day.upgrade().map(|slot| slot.store(now, Ordering::Relaxed)).is_some();
                     *result.lock().unwrap() = World::new_game(seed, species, Size::FULL, hear);
                 });
                 commands.insert_resource(loading);

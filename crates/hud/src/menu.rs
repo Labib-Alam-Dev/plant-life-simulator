@@ -7,7 +7,7 @@ use bevy::{
     ui_widgets::TextInput,
 };
 use session::{Command, Loading, Screen};
-use world::{FOREST_AGE, GOAL, species};
+use world::{FOREST_AGE, FOREST_AGE_MAX, GOAL, species};
 
 use crate::{
     actions::{Acting, Action},
@@ -165,7 +165,7 @@ fn growing_screen(mut commands: Commands) {
     screen(&mut commands, Screen::Growing, |menu| {
         menu.spawn(panel(Node { width: px(560), padding: UiRect::all(px(24)), ..column(12.0) })).with_children(|panel| {
             panel.spawn(bold("The forest is growing", 26.0, TEXT));
-            panel.spawn(text(format!("Wild trees live and die here for {FOREST_AGE} days before your seed lands."), 15.0, MUTED));
+            panel.spawn(text(format!("Wild trees live and die here for at least {FOREST_AGE} days before your seed lands."), 15.0, MUTED));
             panel.spawn((
                 Node { width: percent(100), height: px(12), border_radius: BorderRadius::MAX, ..default() },
                 BackgroundColor(RAIL),
@@ -184,10 +184,10 @@ fn growing_screen(mut commands: Commands) {
 }
 
 fn show_growth(loading: Res<Loading>, mut bar: Query<&mut Node, With<GrowthBar>>, mut words: Query<&mut Text, With<GrowthText>>) {
-    let progress = loading.progress();
-    for mut node in &mut bar { node.width = percent(progress * 100.0) }
+    let day = loading.day();
+    for mut node in &mut bar { node.width = percent(day as f32 * 100.0 / FOREST_AGE_MAX as f32) }
     for mut text in &mut words {
-        let now = format!("Day {:.0} of {FOREST_AGE}", progress * FOREST_AGE as f32);
+        let now = if day < FOREST_AGE { format!("Day {day}") } else { format!("Day {day}. Waiting for every kind of tree to grow up.") };
         if text.0 != now { text.0 = now }
     }
 }

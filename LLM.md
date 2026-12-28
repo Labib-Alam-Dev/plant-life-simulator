@@ -69,3 +69,7 @@ After any change to `sim/` or species traits, run `evolve` and then `contest`.
 - 2026-12-28: Added the speed tour, crash reports and a packaging script.
 - 2026-12-28: Redrew pine sprays as bristly shoots, because round puffs looked like broad leaves from afar. Cancelling
   a new game now stops the forest growing in the background (`World::new_game` returns `None` when told to stop).
+- 2026-12-28: Measured 81 to 110 frames per second at 1920x1080 on the owner's PC (Ryzen 7 5700X, RTX 3050). Fixed what
+  that run showed: the forest now grows until each species has 3 adults (50 to 90 days), advice compares growth settings
+  instead of measured shapes, nights are brighter, and the guide moves on when the seed sprouts. Pine fruit costs less
+  and its seeds drift further, because copying mature pines won too rarely.

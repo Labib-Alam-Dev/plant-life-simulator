@@ -80,7 +80,7 @@ pub struct Story {
     health_loss: f32,
     /// The last shape while alive, because dead plants fall apart.
     pub shape: Shape,
-    pub adults: Option<Shape>,
+    pub adults: Option<[f32; 8]>,
 }
 
 impl Default for Story {
@@ -173,7 +173,7 @@ pub fn gather(
         last.inspected = view.inspected;
         if me.is_alive() {
             story.shape = Shape::of(world, env.player);
-            story.adults = shape::adults(world, me.species);
+            story.adults = shape::adult_genes(world, me.species);
         }
         facts.shape = story.shape;
         facts.teacher_alive = shape::teachers(world, me.species).next().is_some();
