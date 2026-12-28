@@ -19,6 +19,6 @@ minerals, then grow the shoot and upgrade it for its first leaf. Every move cost
 underground, point at a coloured patch to see what it holds, and send a root there.
 
 You win when 10 of your seedlings become saplings, and lose if your plant dies first. Mature trees of your kind show
-what works in their soil, so look at their roots and copy them.
+what works in their soil, so look at their roots and copy them. Auto in the top bar (or T) makes the moves for you.
 
 [LLM.md](LLM.md) explains the code and logs every change.

@@ -105,6 +105,7 @@ fn scene(name: &str) -> Option<Scene> {
         "flash2" => game(0, 40, true, &[skip, Act(Action::Underground), Wait(14), Flash]),
         "flash" => game(1, 45, true, &[skip, Act(Action::Underground), Wait(14), Flash]),
         "back" => game(1, 45, true, &[skip, Act(Action::Underground), Wait(10), Act(Action::TurnCut(5.0)), Act(Action::NextEnd), Wait(10), Act(Action::Unpick), Act(Action::Underground), Wait(14)]),
+        "auto" => game(1, 0, true, &[skip, Act(Action::Auto), Act(Action::Speed(5)), Wait(250), Report, Act(Action::Pause), Wait(6)]),
         "tip" => game(1, 45, true, &[skip, Point(200.0, 480.0), Wait(12)]),
         "tip2" => game(1, 45, true, &[skip, Point(1225.0, 690.0), Wait(12)]),
         "danger" => game(1, 30, true, &[skip, Change(|g, _| { let p = g.world.player_mut().unwrap(); p.sugar = 0.0; p.health = 0.44; p.leaf_area = 0.0; p.light_ok = 0.2; for n in &mut g.world.nodes { if n.plant == g.world.env.player { n.leaf = 0.0 } } }), Hours(2), Wait(4)]),

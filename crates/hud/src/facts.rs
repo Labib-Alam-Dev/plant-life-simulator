@@ -1,7 +1,7 @@
 //! What the screens show, gathered once a frame so that no panel has to look into the world itself.
 
 use bevy::prelude::*;
-use session::{Clock, Game, Overlay, View};
+use session::{Auto, Clock, Game, Overlay, View};
 use world::{Amounts, DAY, Germination, Move, NONE, Outcome, Patch, Plant, Refusal, World, event, stage};
 
 use crate::{
@@ -29,6 +29,7 @@ pub struct Facts {
 
     pub paused: bool,
     pub speed: usize,
+    pub auto: bool,
     pub underground: bool,
     pub overlay: Overlay,
     pub muted: bool,
@@ -169,6 +170,7 @@ pub fn gather(
     time: Res<Time<Real>>,
     game: Option<Res<Game>>,
     clock: Res<Clock>,
+    auto: Res<Auto>,
     view: Res<View>,
     picking: Res<Picking>,
     settings: Res<Settings>,
@@ -202,6 +204,7 @@ pub fn gather(
     // A page pauses the game by itself, and the pause button shouldn't light up for that.
     facts.paused = clock.paused && !pages.is_open();
     facts.speed = clock.speed;
+    facts.auto = auto.on;
     (facts.underground, facts.overlay) = (view.underground, view.overlay);
     facts.kind_name = &world::species()[me.species as usize].name;
     facts.confirm_cut = picking.confirm;

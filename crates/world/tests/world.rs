@@ -271,3 +271,24 @@ fn a_seed_waits_for_help_and_dies_without_it() {
     for _ in 0..40 * DAY { idle.tick() }
     assert_eq!(idle.outcome(), Outcome::Lost);
 }
+
+#[test]
+fn auto_mode_brings_a_seed_up_and_takes_over_a_growing_plant() {
+    for days_alone in [0, 12] {
+        let mut world = if days_alone == 0 {
+            let mut world = forest(3, Size::SMALL);
+            world.plant_player(1);
+            world
+        } else {
+            game(3)
+        };
+        let before = world.player().expect("a player").shoots;
+        let mut bot = Bot::take_over(&world).expect("a player to take over");
+        for _ in 0..20 * DAY {
+            world.tick();
+            bot.play(&mut world);
+        }
+        let me = world.player().expect("a player");
+        assert!(me.is_alive() && me.shoots > before && me.stage >= stage::SAPLING, "{me:?}");
+    }
+}

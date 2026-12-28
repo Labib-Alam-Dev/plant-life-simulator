@@ -5,7 +5,7 @@ use bevy::{
     prelude::*,
     ui_widgets::Activate,
 };
-use session::{Clock, Overlay, SPEEDS, Screen, View};
+use session::{Auto, Clock, Game, Notice, Overlay, SPEEDS, Screen, View};
 
 use crate::{pages::{Page, Pages}, settings::Settings};
 
@@ -29,6 +29,8 @@ pub enum Action {
 
     Pause,
     Speed(usize),
+    /// Lets a computer player make the moves, or stops it.
+    Auto,
     Underground,
     Show(Overlay),
     NextOverlay,
@@ -78,7 +80,7 @@ fn press(pressed: On<Activate>, buttons: Query<&Action>, mut actions: MessageWri
 }
 
 /// Keys that work while playing, with what the "How to play" page says about them.
-pub const PLAY_KEYS: [(KeyCode, Action); 20] = [
+pub const PLAY_KEYS: [(KeyCode, Action); 21] = [
     (KeyCode::Space, Action::Pause),
     (KeyCode::Digit1, Action::Speed(0)),
     (KeyCode::Digit2, Action::Speed(1)),
@@ -86,6 +88,7 @@ pub const PLAY_KEYS: [(KeyCode, Action); 20] = [
     (KeyCode::Digit4, Action::Speed(3)),
     (KeyCode::Digit5, Action::Speed(4)),
     (KeyCode::Digit6, Action::Speed(5)),
+    (KeyCode::KeyT, Action::Auto),
     (KeyCode::BracketLeft, Action::TurnCut(1.0)),
     (KeyCode::BracketRight, Action::TurnCut(-1.0)),
     (KeyCode::Tab, Action::Underground),
@@ -148,7 +151,15 @@ fn next_focus(nav: &TabNavigation, groups: &Query<(Entity, &TabGroup)>, focus: &
 }
 
 /// Carries out the actions about time, view and sound. Other modules do their own.
-fn apply(mut actions: MessageReader<Action>, mut clock: ResMut<Clock>, mut view: ResMut<View>, mut settings: ResMut<Settings>) {
+fn apply(
+    mut actions: MessageReader<Action>,
+    mut clock: ResMut<Clock>,
+    mut auto: ResMut<Auto>,
+    mut view: ResMut<View>,
+    mut settings: ResMut<Settings>,
+    game: Option<Res<Game>>,
+    mut notices: MessageWriter<Notice>,
+) {
     for action in actions.read() {
         match *action {
             Action::Pause => clock.paused = !clock.paused,
@@ -156,6 +167,15 @@ fn apply(mut actions: MessageReader<Action>, mut clock: ResMut<Clock>, mut view:
                 clock.speed = speed;
                 clock.paused = false;
             }
+            Action::Auto => if let Some(me) = game.as_ref().and_then(|g| g.world.player()) {
+                auto.on = !auto.on;
+                notices.write(Notice(if auto.on {
+                    let kind = world::species()[me.species as usize].name.to_lowercase();
+                    format!("Auto mode is on. Your {kind} now grows the way old {kind} trees do.")
+                } else {
+                    "Auto mode is off. The moves are yours again.".into()
+                }));
+            },
             Action::Underground => view.underground = !view.underground,
             Action::Show(overlay) => {
                 view.overlay = overlay;

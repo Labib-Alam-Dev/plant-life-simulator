@@ -36,11 +36,23 @@ pub struct Bot {
     state: u32,
     /// Sunlight spent on roots and on shoots so far.
     spent: [f32; 2],
+    /// Grows more roots before a storm could blow the plant over. Auto mode does, and the trials of growth patterns don't.
+    careful: bool,
 }
 
 impl Bot {
     pub fn new(genes: Genes, seed: u32) -> Self {
-        Self { genes, state: seed | 1, spent: [0.0; 2] }
+        Self { genes, state: seed | 1, spent: [0.0; 2], careful: false }
+    }
+
+    /// One that takes over the plant in `world` as it is, and grows it the way the mature trees of its species grow.
+    pub fn take_over(world: &World) -> Option<Self> {
+        let me = world.player()?;
+        let mut bot = Self::new(species()[me.species as usize].genes, world.env.seed.wrapping_mul(31).wrapping_add(world.env.tick));
+        bot.careful = true;
+        // What was spent so far, by how much there is of each part.
+        bot.spent = [me.roots as f32, me.shoots as f32];
+        Some(bot)
     }
 
     fn roll(&mut self) -> f32 {
@@ -69,7 +81,7 @@ impl Bot {
         if me.stage == stage::SEEDLING { share = share.max(0.4) }
         // First a few roots, and more of them whenever the plant goes short of something from the ground.
         let least = me.water_ok.min(me.nitrogen_ok).min(me.phosphorus_ok).min(me.potassium_ok);
-        let below = me.roots < 4 || me.shoots == 1 && me.leaf_area == 0.0 || least < 0.25 || self.spent[0] <= share * (self.spent[0] + self.spent[1]);
+        let below = me.roots < 4 || me.shoots == 1 && me.leaf_area == 0.0 || least < 0.25 || self.careful && could_topple(&me) || self.spent[0] <= share * (self.spent[0] + self.spent[1]);
         let kind = if below { part::ROOT } else { part::SHOOT };
         let nodes: Vec<(usize, Node)> = world.live_nodes().iter().copied().enumerate().filter(|(_, n)| n.plant == world.env.player && n.kind == kind).collect();
         let mut ends = vec![true; nodes.len()];
@@ -148,6 +160,14 @@ impl Bot {
         let split = world.free_forks(i) > 1 && self.roll() < 0.3 + 0.7 * self.genes.branching;
         self.best_turn(world, i, |angle, turn| if split { Move::Split { angle, turn } } else { Move::Extend { angle, turn } }, wish)
     }
+}
+
+/// Whether wind could blow the plant over, by the rule in `sim/grow.blood`. The wind is far above any storm's, so that
+/// there is time to grow roots.
+fn could_topple(me: &crate::Plant) -> bool {
+    let push = 30.0 * 30.0 * me.leaf_area * me.height * 0.0006;
+    let hold = me.root_length * (0.5 + me.root_spread.min(5.0) * 0.35 + me.root_depth.min(5.0) * 0.2);
+    me.height > 1.5 && push > hold * 0.8
 }
 
 /// Plays one game in a copy of `forest`, growing a plant shaped by `genes`, for at most `days`.

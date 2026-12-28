@@ -243,7 +243,7 @@ pub fn how_to_page(parent: &mut ChildSpawnerCommands) {
     });
 }
 
-const KEYS: [(&str, &str); 22] = [
+const KEYS: [(&str, &str); 23] = [
     ("Right drag", "Look around, and turn the cut"),
     ("Middle drag, WASD", "Move the camera"),
     ("Wheel, Q, E", "Move closer or further away"),
@@ -261,6 +261,7 @@ const KEYS: [(&str, &str); 22] = [
     ("X", "Cut it off"),
     ("Space", "Pause"),
     ("1 to 6", "Speed of time"),
+    ("T", "Auto mode on or off: the computer plays"),
     ("M", "Sound on or off"),
     ("H", "This page"),
     ("Esc", "Pause menu"),

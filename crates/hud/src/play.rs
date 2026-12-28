@@ -125,6 +125,8 @@ fn top_bar(root: &mut ChildSpawnerCommands) {
             });
         });
         bar.spawn(part(JustifyContent::FlexEnd)).with_children(|right| {
+            text_button(right, "Auto", Action::Auto, false)
+                .insert((ChosenIf(|f| f.auto), Tip("Lets the computer make the moves that work best for your kind of tree (T)")));
             right.spawn(row(4.0)).with_children(|speeds| {
                 let mut pause = speeds.spawn((button(Action::Pause, false), ChosenIf(|f| f.paused), Tip("Pause or go on (Space)")));
                 pause.with_children(|icon| {

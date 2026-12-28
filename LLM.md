@@ -23,6 +23,7 @@ The owner's rules for the design, from 2026-12-28:
   The soil is see-through, with 2 to 4 more layers visible behind the cut. The player's roots show as an X-ray wherever
   soil hides them, and everyone else's roots around flash the same way every 5 seconds. Bare roots look like themselves.
 - A day lasts 5 minutes at normal speed. The fastest speed is 50x.
+- An Auto switch in the top bar plays the best known moves for the player's kind of tree.
 - Sunlight, carbon dioxide, water, nitrogen, phosphorus and potassium are the currency.
 - Minerals and springs lie in patches, at the depth where the habitat's own trees root. Pointing at one highlights it
   and shows how much of each it holds.
@@ -69,6 +70,7 @@ later, and `git init` needs `--object-format=sha256` before fetching from it.
 - `cargo run --release -p world --example watch` prints how a forest develops
 - `cargo run --release -p world --example contest` checks that copying mature trees wins and other patterns lose
 - `cargo run --release -p world --example pace` measures the days, and real time, to a first leaf, maturity and a win
+- `cargo run --release -p world --example takeover` checks how often auto mode wins, from the seed and partway through
 - `cargo run --release -p world --example evolve` searches for better genes and rewrites `data/species.toml`
 - `cargo run --release -p plant-life-simulator --example tour` measures the frame rate in several views
 - `cargo run --release -p hud --example film -- game.mp4` films a whole winning game, played by a computer player. It needs ffmpeg
@@ -134,3 +136,9 @@ After any change to `sim/` or species traits, run `evolve` and then `contest`.
 - 2026-12-28: A plant grown from its seed never showed its leaves: an entity that lost its mesh while the plant had no
   leaves was not drawn when it got one again. It now hides instead (`forest.rs`). Added the `film` recorder, for the
   owner's request to see the game won. `session::Conducted` stops time so that the recorder can move the world itself.
+- 2026-12-28: On the owner's request, an Auto switch in the top bar (or T) lets a computer player make the moves. It is the
+  `Bot` of the trials with the species' evolved genes (`session::Auto`, `Bot::take_over`), is off in every new or loaded
+  game, and the player can still make moves beside it. Only in auto mode it also grows roots before a storm could topple the
+  plant: that took birch from 33 to 40 wins of 40, and changed nothing for oak and pine. On 20 other small worlds each, over
+  150 days, auto from the seed won 16 (oak), 18 (pine) and 18 (birch). Taking over a randomly grown plant after 1, 10 or
+  20 days, it won 144 of 180. The oaks that didn't win were still alive.

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, atomic::{AtomicU32, Ordering}};
 
 use bevy::prelude::*;
-use world::{Event as WorldEvent, Move, Outcome, Size, World};
+use world::{Event as WorldEvent, Move, Outcome, Size, World, trial::Bot};
 
 /// Real seconds for one tick (an hour of world time) at normal speed, so that a day lasts five minutes.
 pub const TICK_SECONDS: f32 = 300.0 / world::DAY as f32;
@@ -48,6 +48,15 @@ impl Default for Clock {
 /// While this exists, time stands still on its own and something else moves the world on, such as the film recorder.
 #[derive(Resource)]
 pub struct Conducted;
+
+/// Auto mode: a computer player makes the moves, growing the plant the way the mature trees of its species grow. The
+/// player can still make moves too. Every game starts with it off.
+#[derive(Resource, Default)]
+pub struct Auto {
+    pub on: bool,
+    /// Takes the plant over as it finds it when the mode goes on.
+    player: Option<Bot>,
+}
 
 /// What the underground view colours the soil by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -135,6 +144,7 @@ impl Plugin for SessionPlugin {
         app.init_state::<Screen>()
             .init_resource::<Clock>()
             .init_resource::<View>()
+            .init_resource::<Auto>()
             .add_message::<Happened>()
             .add_message::<Command>()
             .add_message::<Notice>()
@@ -149,6 +159,7 @@ fn begin(commands: &mut Commands, world: World, seed: u32) {
     let outcome = world.outcome();
     commands.insert_resource(Game { world, seed, outcome, revision: 0 });
     commands.insert_resource(Clock::default());
+    commands.insert_resource(Auto::default());
     commands.insert_resource(View { inspected: Some(player), ..default() });
 }
 
@@ -205,7 +216,15 @@ fn finish_growing(loading: Res<Loading>, mut next: ResMut<NextState<Screen>>, mu
     }
 }
 
-fn advance(time: Res<Time>, mut clock: ResMut<Clock>, mut game: ResMut<Game>, mut view: ResMut<View>, mut happened: MessageWriter<Happened>) {
+fn advance(
+    time: Res<Time>,
+    mut clock: ResMut<Clock>,
+    mut game: ResMut<Game>,
+    mut view: ResMut<View>,
+    mut auto: ResMut<Auto>,
+    mut happened: MessageWriter<Happened>,
+) {
+    if !auto.on && auto.player.is_some() { auto.player = None }
     if clock.paused { return }
     clock.fraction += time.delta_secs() * SPEEDS[clock.speed] / TICK_SECONDS;
     // At most two ticks a frame: on a slow computer the world runs slower instead of freezing.
@@ -226,6 +245,10 @@ fn advance(time: Res<Time>, mut clock: ResMut<Clock>, mut game: ResMut<Game>, mu
         if game.outcome == Outcome::Playing {
             game.outcome = game.world.outcome();
             if game.outcome != Outcome::Playing { clock.paused = true; break }
+        }
+        if auto.on {
+            if auto.player.is_none() { auto.player = Bot::take_over(&game.world) }
+            if let Some(bot) = &mut auto.player { bot.play(&mut game.world) }
         }
     }
     clock.fraction = clock.fraction.min(1.0);
