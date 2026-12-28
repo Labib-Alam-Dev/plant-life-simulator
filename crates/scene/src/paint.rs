@@ -192,14 +192,14 @@ fn twig(species: usize, seed: u32) -> Canvas {
         // One bristly shoot, like a bottle brush. Round tufts blur into broad lobes a few metres away.
         let tip = root + vec2(dice.range(-0.04, 0.04) * n, -n * 0.80);
         c.stroke(root, tip, 4.0, 2.0, wood);
-        for i in 0..120 {
-            let t = 0.10 + 0.90 * i as f32 / 119.0;
+        for i in 0..210 {
+            let t = 0.10 + 0.90 * i as f32 / 209.0;
             let side = if i % 2 == 0 { -1.0 } else { 1.0 };
             // Needles stand out at the foot and close up towards the tip.
-            let lean = side * dice.range(0.25, 1.15) * (1.15 - 0.55 * t);
-            let long = n * dice.range(0.17, 0.27) * (1.0 - 0.25 * t);
+            let lean = side * dice.range(0.15, 1.25) * (1.15 - 0.45 * t);
+            let long = n * dice.range(0.10, 0.19) * (1.0 - 0.15 * t);
             let (tone, _) = leaf_tone(species, &mut dice);
-            needle(&mut c, root.lerp(tip, t), up + lean, long, 1.9, tone, false);
+            needle(&mut c, root.lerp(tip, t), up + lean, long, 1.5, tone, false);
         }
     } else {
         let (count, long, arms) = if species == OAK { (16, 0.25, 5) } else { (38, 0.115, 9) };

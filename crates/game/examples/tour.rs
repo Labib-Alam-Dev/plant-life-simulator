@@ -90,8 +90,8 @@ fn visit(
         let plant = game.world.plants[index.unwrap_or(player)];
         camera.fly_to(vec3(plant.x, plant.y + plant.height * 0.45, plant.z), distance);
         camera.jump();
-        // The hour stays put until the picture is taken.
-        *clock = Clock { speed, paused: true, ..default() };
+        // The hour stays put until the picture is taken. The sky fades in from the hour before until `fraction` is 1.
+        *clock = Clock { speed, paused: true, fraction: 1.0 };
         view.underground = under;
         view.overlay = Overlay::Soil;
         view.inspected = Some(index.unwrap_or(player) as u32);
