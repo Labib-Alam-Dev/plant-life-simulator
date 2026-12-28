@@ -1,0 +1,16 @@
+[package]
+name = "hud"
+version = "0.1.0"
+edition = "2024"
+description = "Menus, sliders, plant steering, information panels and sound"
+
+[dependencies]
+bevy = "0.20"
+scene = { path = "../scene" }
+session = { path = "../session" }
+world = { path = "../world" }
+
+# Bevy systems ask for what they use through their arguments, so both are normal here.
+[lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"

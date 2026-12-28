@@ -1,0 +1,226 @@
+/// Builds the land from a world seed: its shape, bedrock, water table, the material of every point of the grid,
+/// starting nutrients and the patches that are rich in one of them.
+///
+/// Three habitats come out of it. High loam is dry on top with water far down, sandy ground has bedrock just
+/// below it, and low peat has water almost at the surface.
+namespace plantsim.terrain
+
+/// How poor the ground between the patches is, against 1 for ground that feeds a tree by itself.
+const PLAIN: f32 = 0.7
+
+/// Smooth noise from -1 to 1.
+fn noise(seed: u32, x: f32, z: f32) -> f32 {
+    let fx = std.f32.floor(x)
+    let fz = std.f32.floor(z)
+    let ix = (fx + 4096.0).to_u32()
+    let iz = (fz + 4096.0).to_u32()
+    let tx = plantsim.smooth(0.0, 1.0, x - fx)
+    let tz = plantsim.smooth(0.0, 1.0, z - fz)
+    let a = plantsim.chance(seed, ix, iz)
+    let b = plantsim.chance(seed, ix + 1, iz)
+    let c = plantsim.chance(seed, ix, iz + 1)
+    let d = plantsim.chance(seed, ix + 1, iz + 1)
+    plantsim.lerp(plantsim.lerp(a, b, tx), plantsim.lerp(c, d, tx), tz) * 2.0 - 1.0
+}
+
+fn hills(seed: u32, x: f32, z: f32) -> f32 {
+    let sum: f32 = 0.0
+    let size: f32 = 1.0
+    let scale: f32 = 1.0
+    for i in 0u32..4u32 {
+        sum += noise(seed + i, x * scale, z * scale) * size
+        size *= 0.45
+        scale *= 2.1
+    }
+    sum
+}
+
+/// Fills one entry a column in `height`, `table` (water level), `rock` (bedrock level) and `zone`
+/// (0 loam, 1 sand, 2 peat), and one entry a cell in the rest.
+pub fn build(env: plantsim.Env, mut height: [f32], mut table: [f32], mut rock: [f32], mut zone: [u8],
+             mut kind: [u8], mut water: [f32], mut nitrogen: [f32], mut phosphorus: [f32], mut potassium: [f32], mut carbon: [f32],
+             mut patches: [plantsim.Patch], mut patch: [u8]) {
+    let nx = env.nx.to_u64()
+    let ny = env.ny.to_u64()
+    let nz = env.nz.to_u64()
+    let top = env.ny.to_f32() * env.cell
+    let mid = top * 0.34
+    // The low ground sits towards one side and the sand towards another, turned by the seed, so every
+    // world holds all three habitats.
+    let turn = plantsim.chance(env.seed, 7, 7) * std.f32.TAU
+    let ex = std.f32.cos(turn)
+    let ez = std.f32.sin(turn)
+    for z in 0..nz {
+        for x in 0..nx {
+            let c = x + nx * z
+            let wx = (x.to_f32() + 0.5) * env.cell
+            let wz = (z.to_f32() + 0.5) * env.cell
+            let u = (x.to_f32() + 0.5) / env.nx.to_f32() * 2.0 - 1.0
+            let v = (z.to_f32() + 0.5) / env.nz.to_f32() * 2.0 - 1.0
+            let along = u * ex + v * ez
+            let across = v * ex - u * ez
+            let bend = hills(env.seed + 11, wx * 0.05, wz * 0.05) * 0.28
+            let wet = plantsim.smooth(0.12, 0.5, along + bend)
+            let sandy = plantsim.smooth(-0.08, 0.22, across - bend) * (1.0 - wet)
+            let h = mid + hills(env.seed + 23, wx * 0.035, wz * 0.035) * top * 0.045
+                - wet * top * 0.075 + (1.0 - wet) * (1.0 - sandy) * top * 0.03
+                + hills(env.seed + 31, wx * 0.3, wz * 0.3) * 0.12
+            // The lowest hollows of the bog are ponds.
+            let level = h
+            let pond = wet > 0.8 && noise(env.seed + 71, wx * 0.16, wz * 0.16) > 0.5
+            if pond { h -= 0.55 }
+            h = plantsim.clamp(h, top * 0.2, top * 0.55)
+            height[c] = h
+            // The land slopes gently from one habitat to the next, but what lies under it changes within a few steps.
+            // Each habitat has its full character right up to its edge.
+            let bog = plantsim.smooth(0.35, 0.5, wet)
+            let thin = plantsim.smooth(0.35, 0.5, sandy)
+            let high = plantsim.smooth(0.5, 0.65, sandy)
+            let below = plantsim.lerp(plantsim.lerp(2.8, 6.5, high), 0.50, bog)
+            table[c] = h - below - noise(env.seed + 41, wx * 0.2, wz * 0.2) * 0.2
+            let ledge = 1.5 + noise(env.seed + 43, wx * 0.15, wz * 0.15) * 0.4
+            rock[c] = h - plantsim.lerp(plantsim.lerp(8.0, ledge, thin), 5.0, bog)
+            zone[c] = if wet > 0.5 { 2 } else if sandy > 0.5 { 1 } else { 0 }
+            let rich = 1.0 + 0.6 * hills(env.seed + 53, wx * 0.18, wz * 0.18)
+            let rich_p = 1.0 + 0.6 * hills(env.seed + 59, wx * 0.18, wz * 0.18)
+            let rich_k = 1.0 + 0.6 * hills(env.seed + 67, wx * 0.18, wz * 0.18)
+            for y in 0..ny {
+                let i = x + nx * (z + nz * y)
+                let wy = (y.to_f32() + 0.5) * env.cell
+                let depth = h - wy
+                water[i] = 0.0
+                nitrogen[i] = 0.0
+                phosphorus[i] = 0.0
+                potassium[i] = 0.0
+                patch[i] = 0
+                carbon[i] = if depth < 0.0 { 1.0 } else { 0.0 }
+                if depth < 0.0 {
+                    kind[i] = if pond && wy < level { plantsim.SOIL_WATER } else { plantsim.SOIL_AIR }
+                } else if wy < rock[c] {
+                    kind[i] = plantsim.SOIL_ROCK
+                } else {
+                    let k = if zone[c] == 2 { plantsim.SOIL_PEAT } else if zone[c] == 1 { plantsim.SOIL_SAND } else { plantsim.SOIL_LOAM }
+                    // Lenses of clay, which holds water, and of gravel, which lets it run.
+                    let lens = noise(env.seed + 73, wx * 0.17 + wy * 0.6, wz * 0.17 + wy * 0.5)
+                    if k == plantsim.SOIL_LOAM && depth > 1.0 {
+                        if lens > 0.42 { k = plantsim.SOIL_CLAY } else if lens < 0.0 - 0.55 { k = plantsim.SOIL_GRAVEL }
+                    } else if k == plantsim.SOIL_SAND && depth > 0.6 && lens > 0.5 {
+                        k = plantsim.SOIL_GRAVEL
+                    }
+                    kind[i] = k
+                    // Pockets of rich soil break up the even layers.
+                    let pocket = plantsim.clamp(1.0 + 1.6 * noise(env.seed + 61, wx * 0.35 + wy * 0.5, wz * 0.35 - wy * 0.4), 0.2, 2.6)
+                    let surface = std.f32.exp(0.0 - depth / 0.9)
+                    let n_level = if zone[c] == 2 { 0.45 + 0.7 * surface } else if zone[c] == 1 { 0.16 * surface + 0.03 }
+                        else { 0.16 * surface + 0.55 * plantsim.smooth(1.2, 3.0, depth) }
+                    let p_level = if zone[c] == 2 { 0.6 * surface } else if zone[c] == 1 { 0.18 * surface } else { 0.30 * surface + 0.35 * plantsim.smooth(1.2, 3.0, depth) }
+                    let k_level = if zone[c] == 2 { 0.35 * surface + 0.05 } else if zone[c] == 1 { 0.14 * surface + 0.05 }
+                        else { 0.12 * surface + 0.35 * plantsim.smooth(1.2, 3.0, depth) }
+                    nitrogen[i] = n_level * rich * pocket * PLAIN
+                    phosphorus[i] = p_level * rich_p * pocket * PLAIN
+                    potassium[i] = k_level * rich_k * pocket * PLAIN
+                    water[i] = if wy < table[c] { 1.0 } else { plantsim.lerp(0.5, 0.18, plantsim.clamp((wy - table[c]) / 4.0, 0.0, 1.0)) }
+                }
+            }
+        }
+    }
+    place_patches(env, height, table, rock, zone, mut kind, mut water, mut nitrogen, mut phosphorus, mut potassium, mut patches, mut patch)
+    place_boulders(env, height, zone, mut kind)
+}
+
+/// Lays lenses of minerals and springs, at the depth where the trees of each habitat reach for them: deep under
+/// loam, on the ledge under sand, and just under the surface of the bog.
+fn place_patches(env: plantsim.Env, height: [f32], table: [f32], rock: [f32], zone: [u8], mut kind: [u8], mut water: [f32],
+                 mut nitrogen: [f32], mut phosphorus: [f32], mut potassium: [f32], mut patches: [plantsim.Patch], mut patch: [u8]) {
+    let nx = env.nx.to_u64()
+    let nz = env.nz.to_u64()
+    let wide = env.nx.to_f32() * env.cell
+    let long = env.nz.to_f32() * env.cell
+    let apart: f32 = 4.6
+    let used: u64 = 0
+    for p in mut patches { p.kind = 0 }
+    let rows = (long / apart).to_u32()
+    let across = (wide / apart).to_u32()
+    for r in 0..rows {
+        for q in 0..across {
+            if used >= patches.len() || used >= 255 { return }
+            let id = r * 251 + q
+            if plantsim.chance(env.seed + 81, id, 1) > 0.86 { continue }
+            let x = (q.to_f32() + 0.2 + 0.6 * plantsim.chance(env.seed + 81, id, 2)) * apart
+            let z = (r.to_f32() + 0.2 + 0.6 * plantsim.chance(env.seed + 81, id, 3)) * apart
+            let c = std.num.min((x / env.cell).to_u64(), nx - 1) + nx * std.num.min((z / env.cell).to_u64(), nz - 1)
+            let luck = plantsim.chance(env.seed + 81, id, 4)
+            let size = plantsim.chance(env.seed + 81, id, 5)
+            let pick = plantsim.chance(env.seed + 81, id, 6)
+            let habitat = zone[c]
+            let deep = if habitat == 0 { 1.8 + 0.9 * luck } else if habitat == 1 { 0.95 + 0.35 * luck } else { 0.32 }
+            let broad = if habitat == 0 { 0.9 + 0.7 * size } else { 1.1 + 0.8 * size }
+            let tall: f32 = if habitat == 0 { 0.8 } else if habitat == 1 { 0.42 } else { 0.3 }
+            // Every kind turns up in each neighbourhood. Bogs have water enough without springs.
+            let turn = (q + r * 2 + (pick * 1.6).to_u32()) % (if habitat == 2 { 3 } else { 4 })
+            let what = if turn == 0 { plantsim.SOIL_NITRATE } else if turn == 1 { plantsim.SOIL_PHOSPHATE }
+                else if turn == 2 { plantsim.SOIL_POTASH } else { plantsim.SOIL_WATER }
+            let y = height[c] - deep
+            used += 1
+            patches[used - 1] = plantsim.Patch { kind: what.to_u32(), x: x, y: y, z: z, wide: broad, tall: tall }
+            let filled = false
+            let lo_x = plantsim.clamp((x - broad) / env.cell, 0.0, env.nx.to_f32() - 1.0).to_u64()
+            let hi_x = plantsim.clamp((x + broad) / env.cell, 0.0, env.nx.to_f32() - 1.0).to_u64()
+            let lo_z = plantsim.clamp((z - broad) / env.cell, 0.0, env.nz.to_f32() - 1.0).to_u64()
+            let hi_z = plantsim.clamp((z + broad) / env.cell, 0.0, env.nz.to_f32() - 1.0).to_u64()
+            let lo_y = plantsim.clamp((y - tall) / env.cell - 1.0, 0.0, env.ny.to_f32() - 1.0).to_u64()
+            let hi_y = plantsim.clamp((y + tall) / env.cell + 1.0, 0.0, env.ny.to_f32() - 1.0).to_u64()
+            for cy in lo_y..=hi_y {
+                for cz in lo_z..=hi_z {
+                    for cx in lo_x..=hi_x {
+                        let i = cx + nx * (cz + nz * cy)
+                        let col = cx + nx * cz
+                        if kind[i] == plantsim.SOIL_AIR || kind[i] == plantsim.SOIL_ROCK || kind[i] == plantsim.SOIL_WATER || patch[i] != 0 { continue }
+                        // It follows the ground, so it stays at its depth on a slope.
+                        let ux = ((cx.to_f32() + 0.5) * env.cell - x) / broad
+                        let uz = ((cz.to_f32() + 0.5) * env.cell - z) / broad
+                        let uy = (height[col] - (cy.to_f32() + 0.5) * env.cell - deep) / tall
+                        let far = ux * ux + uz * uz + uy * uy * 0.8
+                        let ragged = plantsim.chance(env.seed + 83, i.to_u32(), 7) * 0.35
+                        if far + ragged > 1.15 { continue }
+                        let heart = 1.4 - 0.6 * std.num.min(far, 1.0)
+                        filled = true
+                        patch[i] = used.to_u8()
+                        kind[i] = what
+                        if turn == 0 { nitrogen[i] += 2.4 * heart }
+                        else if turn == 1 { phosphorus[i] += 1.8 * heart }
+                        else if turn == 2 { potassium[i] += 2.2 * heart }
+                        else { water[i] = 1.0 }
+                    }
+                }
+            }
+            if !filled {
+                patches[used - 1].kind = 0
+                used -= 1
+            }
+        }
+    }
+}
+
+/// Rocks that lie on the ground and stop shoots. Mostly on the sand.
+fn place_boulders(env: plantsim.Env, height: [f32], zone: [u8], mut kind: [u8]) {
+    let nx = env.nx.to_u64()
+    let layer = nx * env.nz.to_u64()
+    for c in 0..layer {
+        let x = c % nx
+        let z = c / nx
+        let id = (x / 9 + (z / 9) * 64).to_u32()
+        let likely: f32 = if zone[c] == 1 { 0.55 } else if zone[c] == 0 { 0.25 } else { 0.0 }
+        if plantsim.chance(env.seed + 91, id, 1) > likely { continue }
+        let mx = (x / 9 * 9).to_f32() + 2.5 + 4.0 * plantsim.chance(env.seed + 91, id, 2)
+        let mz = (z / 9 * 9).to_f32() + 2.5 + 4.0 * plantsim.chance(env.seed + 91, id, 3)
+        let size = 0.8 + 1.3 * plantsim.chance(env.seed + 91, id, 4)
+        let dx = x.to_f32() + 0.5 - mx
+        let dz = z.to_f32() + 0.5 - mz
+        let up = size * size - dx * dx - dz * dz
+        if up <= 0.0 { continue }
+        let base = (height[c] / env.cell + 0.5).to_u64()
+        let tall = std.num.max(std.f32.sqrt(up) * 0.75, 1.0).to_u64()
+        for y in base..std.num.min(base + tall, env.ny.to_u64()) { kind[c + layer * y] = plantsim.SOIL_ROCK }
+    }
+}

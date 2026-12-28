@@ -1,0 +1,857 @@
+/// How plants live: what they take in, what they spend, how they grow, breed, break and die.
+///
+/// Every plant follows the same rules. Only its species' traits and its genes differ.
+namespace plantsim.grow
+
+const DAY: u32 = 24
+/// A full soil cell holds this much water and nutrient, in the units plants store.
+const WATER_IN_CELL: f32 = 5.0
+const FOOD_IN_CELL: f32 = 0.8
+const LEAF_COST: f32 = 4.2
+const SHOOT_COST: f32 = 4.0
+const ROOT_COST: f32 = 1.8
+const TWIG: f32 = 0.006
+/// Carbon that goes into each unit of growth, and what a square metre of leaf catches in an hour of full day.
+const CARBON_SHARE: f32 = 0.5
+const CARBON_CATCH: f32 = 0.42
+/// Sugar that a seed grown by hand uses in an hour while it has no leaf.
+const SEED_BREATH: f32 = 0.045
+
+@inline
+fn alive(stage: u32) -> bool { stage >= 2 && stage <= 4 }
+
+fn say(mut env: plantsim.Env, mut events: [plantsim.Event], kind: u32, plant: u32, x: f32, y: f32, z: f32, value: f32) {
+    let i = env.event_count.to_u64()
+    if i < events.len() {
+        events[i] = plantsim.Event { kind: kind, plant: plant, x: x, y: y, z: z, value: value }
+        env.event_count += 1
+    }
+}
+
+fn die(mut env: plantsim.Env, mut p: plantsim.Plant, mut events: [plantsim.Event], id: u32, cause: u32) {
+    p.stage = 5
+    p.died = env.tick
+    p.cause = cause
+    p.health = 0.0
+    say(mut env, mut events, 4, id, p.x, p.y, p.z, cause.to_f32())
+}
+
+/// Most water a plant can store: a few hours of use.
+fn water_room(p: plantsim.Plant, s: plantsim.Species) -> f32 { 0.4 + p.leaf_area * s.thirst * 7.0 }
+fn nitrogen_room(p: plantsim.Plant, s: plantsim.Species) -> f32 { s.need_n * (0.8 + p.leaf_area * 0.35) }
+fn phosphorus_room(p: plantsim.Plant, s: plantsim.Species) -> f32 { s.need_p * (0.8 + p.leaf_area * 0.35) }
+fn potassium_room(p: plantsim.Plant, s: plantsim.Species) -> f32 { s.need_k * (0.8 + p.leaf_area * 0.35) }
+fn carbon_room(p: plantsim.Plant) -> f32 { 8.0 + p.leaf_area * 7.0 }
+
+/// Air mixes: thin spots fill up again, fastest in the wind. Litter breathes out carbon dioxide just above the ground.
+/// Each layer has its turn every eight hours.
+pub fn mix_air(env: plantsim.Env, height: [f32], kind: [u8], mut carbon: [f32]) {
+    let layer = env.nx.to_u64() * env.nz.to_u64()
+    let pace = plantsim.clamp(0.35 + env.wind * 0.05, 0.0, 0.9)
+    let y = (env.tick % 8).to_u64()
+    while y < env.ny.to_u64() {
+        let wy = (y.to_f32() + 0.5) * env.cell
+        for c in 0..layer {
+            let i = c + layer * y
+            if kind[i] != plantsim.SOIL_AIR { continue }
+            let above = std.num.max(wy - height[c], 0.0)
+            carbon[i] += (1.0 + 0.7 / (1.0 + above * above) - carbon[i]) * pace
+        }
+        y += 8
+    }
+}
+
+/// Older roots change slowly, so each is worked out every third tick, for three hours at once.
+@inline
+fn resting(n: plantsim.Node, i: u64, tick: u32) -> bool { n.kind == 2 && n.tip == 0 && (i + tick.to_u64()) % 3 != 0 }
+
+/// Leaves make sugar and lose water, roots take in water and nutrients, and everything costs upkeep.
+pub fn exchange(env: plantsim.Env, species: [plantsim.Species], mut plants: [plantsim.Plant], mut nodes: [plantsim.Node],
+                table: [f32], light: [f32], mut water: [f32], mut nitrogen: [f32], mut phosphorus: [f32], mut potassium: [f32], mut carbon: [f32]) {
+    let layer = env.nx.to_u64() * env.nz.to_u64()
+    for p in mut plants {
+        p.income = 0.0
+        p.upkeep = 0.0
+        p.transpire = 0.0
+        p.uptake = 0.0
+        p.leaf_area = 0.0
+        p.root_length = 0.0
+        p.w_shoot = 0.0
+        p.w_root = 0.0
+        p.w_leaf = 0.0
+        p.n_shoot = 0
+        p.n_root = 0
+    }
+    let count = env.node_count.to_u64()
+    let sunny = env.daylight > 0.15
+    for step in 0..count {
+        // Alternate the order, so no plant always drinks first.
+        let i = if env.tick % 2 == 0 { step } else { count - 1 - step }
+        let kind = nodes[i].kind
+        if kind == 0 { continue }
+        let id = nodes[i].plant.to_u64()
+        if !alive(plants[id].stage) { continue }
+        let s = plants[id].species.to_u64()
+        let length = nodes[i].length
+        if kind == 2 {
+            plants[id].n_root += 1
+            plants[id].root_length += length
+            if resting(nodes[i], i, env.tick) { continue }
+        }
+        let hours: f32 = if kind == 2 && nodes[i].tip == 0 { 3.0 } else { 1.0 }
+        let c = plantsim.cell_at(env, nodes[i].x, nodes[i].y, nodes[i].z)
+        let age = (env.tick - nodes[i].born).to_f32()
+        // Thick roots are mostly dead wood. What they cost to keep goes by their length, below.
+        if kind == 1 { plants[id].upkeep += nodes[i].radius * nodes[i].radius * length * 2.6 * hours }
+        if kind == 1 {
+            let l = light[c]
+            let leaf = nodes[i].leaf
+            plants[id].n_shoot += 1
+            if leaf > 0.0 {
+                let half = species[s].half_light
+                let use_light = l * (1.0 + half) / (l + half)
+                // Dew keeps a dry plant grown by hand just awake enough to dig for more.
+                let moist = if plants[id].manual == 1 { std.num.max(plants[id].water_ok, 0.2) } else { plants[id].water_ok }
+                let pale: f32 = if plants[id].manual == 1 { 0.45 } else { 0.3 }
+                let able = moist * (pale + (1.0 - pale) * plants[id].nitrogen_ok) * (0.4 + 0.6 * plants[id].health)
+                plants[id].income += leaf * species[s].photosynthesis * use_light * env.daylight * able
+                plants[id].transpire += leaf * species[s].thirst * env.daylight * (0.25 + 0.75 * l) * (0.12 + 0.88 * plants[id].water_ok)
+                // Lifting water higher costs more, which is what limits a tree's size.
+                plants[id].upkeep += leaf * 0.02 * (1.0 + plants[id].height * 0.05 + plants[id].wood * 0.6)
+                plants[id].leaf_area += leaf
+                // Pores let carbon in only while the leaves have water.
+                let room_c = plantsim.clamp(1.0 - plants[id].carbon / carbon_room(plants[id]), 0.0, 1.0)
+                let caught = leaf * CARBON_CATCH * carbon[c] * env.daylight * (0.2 + 0.8 * plants[id].water_ok) * std.num.min(room_c * 3.0, 1.0)
+                plants[id].carbon += caught
+                carbon[c] = std.num.max(carbon[c] - caught * 0.12, 0.25)
+            }
+            if sunny { nodes[i].food += (l - nodes[i].food) * 0.05 }
+            let food = nodes[i].food
+            if nodes[i].tip == 1 {
+                let lead = plantsim.lerp(0.80, 0.42, plants[id].genes.height)
+                let w = (0.03 + food * food) * power(lead, nodes[i].order)
+                plants[id].w_shoot += w
+            }
+            plants[id].w_leaf += leaf_want(nodes[i], species[s], plants[id].manual)
+        } else {
+            // Young root ends do most of the drinking.
+            let young = 1.0 / (1.0 + age * age / 40000.0)
+            // Roots grown by hand are few, so they stay fresh, and upgrades cover them in fine hairs.
+            let hairy = nodes[i].level.to_f32()
+            if plants[id].manual == 1 { young = std.num.max(young, 0.7) }
+            let fine = length * (0.1 + 0.9 * young) * (1.0 + hairy * 1.3)
+            let w = water[c]
+            // Below the water table there is no air at all, and roots drown.
+            let flooded = nodes[i].y < table[c % layer]
+            let tolerant = species[s].flood_tolerance
+            let breathe = if flooded { tolerant } else { 1.0 }
+            let room_w = plantsim.clamp(1.0 - plants[id].water / water_room(plants[id], species[s]), 0.0, 1.0)
+            let room_n = plantsim.clamp(1.0 - plants[id].nitrogen / nitrogen_room(plants[id], species[s]), 0.0, 1.0)
+            let room_p = plantsim.clamp(1.0 - plants[id].phosphorus / phosphorus_room(plants[id], species[s]), 0.0, 1.0)
+            // The drier the soil, the more root it takes to get the same water, and the last of it can't be had.
+            let free = std.num.max(w - 0.07, 0.0)
+            let drink = std.num.min(fine * 0.77 * free / (free + 0.5) * room_w * breathe * hours, free * WATER_IN_CELL * 0.3)
+            water[c] -= drink / WATER_IN_CELL
+            plants[id].uptake += drink
+            let damp = std.num.min(w * 4.0, 1.0) * breathe
+            let n = std.num.min(fine * hours * 0.004 * nitrogen[c] / (nitrogen[c] + 0.3) * damp * room_n, nitrogen[c] * FOOD_IN_CELL * 0.2)
+            nitrogen[c] -= n / FOOD_IN_CELL
+            plants[id].nitrogen += n
+            let f = std.num.min(fine * hours * 0.0016 * phosphorus[c] / (phosphorus[c] + 0.3) * damp * room_p, phosphorus[c] * FOOD_IN_CELL * 0.2)
+            phosphorus[c] -= f / FOOD_IN_CELL
+            plants[id].phosphorus += f
+            let room_k = plantsim.clamp(1.0 - plants[id].potassium / potassium_room(plants[id], species[s]), 0.0, 1.0)
+            let k = std.num.min(fine * hours * 0.0022 * potassium[c] / (potassium[c] + 0.3) * damp * room_k, potassium[c] * FOOD_IN_CELL * 0.2)
+            potassium[c] -= k / FOOD_IN_CELL
+            plants[id].potassium += k
+            // Wet ground is short of air, so roots there cost more to keep alive.
+            let stuffy = plantsim.smooth(0.45, 0.9, w) * (1.0 - tolerant) * 19.0
+            // The first few roots get by on the air in the topsoil.
+            if plants[id].manual == 1 { stuffy *= plantsim.clamp((plants[id].roots.to_f32() - 4.0) / 40.0, 0.02, 1.0) }
+            // A young plant grown by hand has few leaves to feed the roots it had to grow first.
+            let spared: f32 = if plants[id].manual == 1 { plantsim.lerp(0.5, 1.0, plantsim.smooth(0.0, 14.0, plants[id].shoots.to_f32())) } else { 1.0 }
+            plants[id].upkeep += spared * length * hours * 0.007 * (0.3 + 0.7 * young) * (1.0 + hairy * 0.6) * (1.0 + stuffy) * (1.0 + plants[id].roots.to_f32() * 0.0025)
+            let rich = richness(plants[id], w, nitrogen[c], phosphorus[c], potassium[c]) * breathe
+            nodes[i].food += (rich - nodes[i].food) * 0.1 * hours
+            if nodes[i].tip == 1 { plants[id].w_root += root_weight(nodes[i]) }
+            // On a plant grown by hand the first root never drowns, because everything else grows out of it. The next few get
+            // by on the air in the topsoil.
+            let safe = plants[id].manual == 1 && (nodes[i].parent == plantsim.NONE || plants[id].roots < 14)
+            if flooded && !safe && plantsim.chance(env.seed + env.tick, i.to_u32(), 77) < (1.0 - tolerant) * 0.03 * hours { nodes[i].kind = 0 }
+        }
+    }
+}
+
+@inline
+fn power(base: f32, times: u32) -> f32 {
+    let v: f32 = 1.0
+    for _ in 0..times { v *= base }
+    v
+}
+
+/// How much of the root budget an end gets. The main root comes first, then the ends in the best soil.
+@inline
+fn root_weight(n: plantsim.Node) -> f32 { (0.03 + n.food) * (if n.order == 0 { 4.0 } else { 1.0 }) }
+
+/// How useful soil is to a plant, weighted by what it is short of.
+@inline
+fn richness(p: plantsim.Plant, water: f32, nitrogen: f32, phosphorus: f32, potassium: f32) -> f32 {
+    std.num.max(water - 0.07, 0.0) * (1.15 - p.water_ok) + nitrogen * (1.15 - p.nitrogen_ok) * 0.6 + phosphorus * (1.15 - p.phosphorus_ok) * 0.6
+        + potassium * (1.15 - p.potassium_ok) * 0.6
+}
+
+/// How much a twig wants new leaves. Thick or dark wood grows none.
+@inline
+fn leaf_want(n: plantsim.Node, s: plantsim.Species, manual: u32) -> f32 {
+    if n.radius > leafy_radius(manual) || n.food < 0.05 { return 0.0 }
+    // The first leaf of a plant grown by hand opens when its shoot is upgraded.
+    if manual == 1 && n.parent == plantsim.NONE && n.level == 0 { return 0.0 }
+    std.num.max(leaf_most(n, s) - n.leaf, 0.0) * n.food
+}
+
+/// Most leaf one piece can carry.
+@inline
+fn leaf_most(n: plantsim.Node, s: plantsim.Species) -> f32 { s.leaf_max * (1.0 + n.level.to_f32() * 0.9) }
+
+/// Thicker wood than this grows no leaves. A plant grown by hand has fewer and stouter pieces.
+@inline
+fn leafy_radius(manual: u32) -> f32 { if manual == 1 { 0.05 } else { 0.025 } }
+
+/// Sugar a plant holds back from growth for nights and bad weather.
+@inline
+fn kept_back(p: plantsim.Plant) -> f32 { p.genes.reserve * (0.3 + p.mean_upkeep * 60.0) }
+
+/// Balances each plant's books and decides what it can spend on growth this tick.
+pub fn balance(mut env: plantsim.Env, species: [plantsim.Species], mut plants: [plantsim.Plant], mut events: [plantsim.Event]) {
+    for id in 0..plants.len() {
+        if !alive(plants[id].stage) { continue }
+        let p = plants[id].clone()
+        let s = species[p.species.to_u64()].clone()
+        let g = p.genes.clone()
+        p.shoots = p.n_shoot
+        p.roots = p.n_root
+        let room = water_room(p, s)
+        p.water = plantsim.clamp(p.water + p.uptake - p.transpire, 0.0, room)
+        let level = p.water / room
+        p.water_ok += (plantsim.smooth(0.02, 0.4, level) - p.water_ok) * 0.25
+        p.nitrogen_ok = plantsim.clamp(p.nitrogen / nitrogen_room(p, s) * 2.5, 0.0, 1.0)
+        p.phosphorus_ok = plantsim.clamp(p.phosphorus / phosphorus_room(p, s) * 2.5, 0.0, 1.0)
+        p.potassium_ok = plantsim.clamp(p.potassium / potassium_room(p, s) * 2.5, 0.0, 1.0)
+        if env.daylight > 0.5 {
+            let best = p.leaf_area * s.photosynthesis * env.daylight + 0.0001
+            let able = p.water_ok * (0.3 + 0.7 * p.nitrogen_ok) * (0.4 + 0.6 * p.health) + 0.0001
+            p.light_ok += (plantsim.clamp(p.income / best / able, 0.0, 1.0) - p.light_ok) * 0.1
+        }
+        // Dry or starving tissue slows down, which buys a plant time.
+        let awake = 0.2 + 0.8 * plantsim.smooth(0.0, 0.5, p.water_ok)
+        p.upkeep *= if p.sugar <= 0.0 { std.num.min(awake, 0.6) } else { awake }
+        // A seed breathes away what it holds, so it can't wait for ever.
+        if p.manual == 1 && p.shoots <= 1 && p.leaf_area == 0.0 { p.upkeep += SEED_BREATH }
+        p.sugar += p.income - p.upkeep
+        p.mean_income += (p.income - p.mean_income) * 0.025
+        p.mean_upkeep += (p.upkeep - p.mean_upkeep) * 0.025
+        let hungry = p.sugar <= 0.0
+        let dry = level < 0.03
+        if hungry { p.sugar = 0.0 }
+        if hungry { p.health -= 0.01 }
+        if dry {
+            // Sugar in store keeps living wood alive through a drought.
+            let stock = plantsim.clamp(p.sugar / (0.3 + p.mean_upkeep * 40.0), 0.0, 1.0)
+            p.health -= (if p.stage == 2 { 0.0025 } else { 0.004 }) * (2.3 - 2.1 * stock)
+        }
+        if !hungry && !dry { p.health = std.num.min(p.health + 0.008, 1.0) }
+
+        // A storm can tip over a tall, leafy plant with too little root spread out around it.
+        if env.wind > 11.0 && p.height > 2.0 {
+            let push = env.wind * env.wind * p.leaf_area * p.height * 0.0006
+            let hold = p.root_length * (0.5 + std.num.min(p.root_spread, 5.0) * 0.35 + std.num.min(p.root_depth, 5.0) * 0.2)
+            if push > hold * (0.8 + 1.4 * plantsim.chance(env.seed + env.tick, id.to_u32(), 31)) {
+                die(mut env, mut p, mut events, id.to_u32(), 3)
+            }
+        }
+        if p.stage != 5 && p.health <= 0.0 {
+            die(mut env, mut p, mut events, id.to_u32(), if dry { 2 } else { 1 })
+        }
+
+        let age = env.tick - p.born
+        if p.stage == 2 && p.shoots >= 7 && p.leaf_area >= 0.4 {
+            p.stage = 3
+            say(mut env, mut events, 2, id.to_u32(), p.x, p.y, p.z, p.generation.to_f32())
+            if p.generation > 0 {
+                if p.founder == env.player { env.established += 1 }
+                let f = p.founder.to_u64()
+                if f != id { plants[f].children += 1 }
+            }
+        }
+        if p.stage == 3 && p.leaf_area >= s.adult_leaf && age > 12 * DAY {
+            p.stage = 4
+            say(mut env, mut events, 3, id.to_u32(), p.x, p.y, p.z, 0.0)
+        }
+
+        p.b_shoot = 0.0
+        p.b_root = 0.0
+        p.b_leaf = 0.0
+        if p.stage != 5 {
+            // The reserve is counted in hours of upkeep, up to two and a half days.
+            let kept = kept_back(p)
+            let spare = p.sugar - kept
+            let short = std.num.min(std.num.min(p.nitrogen_ok, p.phosphorus_ok), p.potassium_ok)
+            if spare > 0.0 {
+                // Nothing is built without carbon.
+                let spend = std.num.min(spare * 0.16 * (0.15 + 0.85 * p.water_ok), p.carbon * 0.5 / CARBON_SHARE)
+                if p.manual == 0 { p.carbon -= spend * CARBON_SHARE }
+                if p.stage == 4 {
+                    let part = spend * g.fruit * 0.9 * (0.3 + 0.7 * short)
+                    p.fruit_store += part
+                    p.sugar -= part
+                    if p.manual == 1 { p.carbon -= part * CARBON_SHARE }
+                    spend -= part
+                }
+                // A plant that barely earns its keep stops getting bigger, and only renews leaves and fine roots.
+                let margin = p.mean_income / (p.mean_upkeep + 0.0001) - 1.0
+                let able = plantsim.clamp((margin - 0.1) * 2.5, 0.2, 1.0)
+                let share = plantsim.lerp(0.06, 0.75, g.roots)
+                // A seedling's first need is water, whatever it will be later.
+                if p.stage == 2 { share = std.num.max(share, 0.4) }
+                let below = spend * share
+                let above = (spend - below) * (0.1 + 0.9 * short)
+                let leafy = above * plantsim.lerp(0.12, 0.85, g.leaves)
+                if p.manual == 1 {
+                    // Leaves come by themselves. The rest is saved for whoever grows this plant.
+                    // None come while something they are made of is missing, so that there is sunlight left to look for it.
+                    let fed = plantsim.smooth(0.05, 0.4, std.num.min(short, p.water_ok))
+                    p.b_leaf = std.num.min(spend * 0.5 * fed, p.w_leaf * LEAF_COST)
+                    p.carbon -= p.b_leaf * CARBON_SHARE
+                } else {
+                    if p.w_root > 0.0 { p.b_root = below * able }
+                    if p.w_leaf > 0.0 { p.b_leaf = leafy }
+                    if p.w_shoot > 0.0 { p.b_shoot = (above - leafy) * able }
+                }
+                p.sugar -= p.b_root + p.b_leaf + p.b_shoot
+            } else if p.w_leaf > 0.0 && p.water_ok > 0.5 && p.sugar > kept * 0.3 {
+                // Bare twigs get new leaves out of the reserve once a drought is over.
+                p.b_leaf = (p.sugar - kept * 0.3) * 0.05 * short
+                p.sugar -= p.b_leaf
+            }
+        }
+        plants[id] = p
+    }
+}
+
+/// Room for another node?
+@inline
+fn room_left(env: plantsim.Env, nodes: [plantsim.Node], spare: u64) -> bool { env.node_count.to_u64() + spare < nodes.len() }
+
+fn push_node(mut env: plantsim.Env, mut nodes: [plantsim.Node], n: plantsim.Node) {
+    nodes[env.node_count.to_u64()] = n
+    env.node_count += 1
+}
+
+/// Turns each plant's budget into leaves, longer ends, forks and fruit.
+pub fn grow(mut env: plantsim.Env, species: [plantsim.Species], mut plants: [plantsim.Plant], mut nodes: [plantsim.Node],
+            height: [f32], kind: [u8], light: [f32], water: [f32], nitrogen: [f32], phosphorus: [f32], potassium: [f32], mut events: [plantsim.Event]) {
+    let count = env.node_count.to_u64()
+    let roll = env.seed + env.tick * 7919
+    for i in 0..count {
+        if nodes[i].kind == 0 { continue }
+        let id = nodes[i].plant.to_u64()
+        let stage = plants[id].stage
+        if stage == 5 {
+            nodes[i].leaf *= 0.985
+            nodes[i].fruit = 0.0
+            nodes[i].tip = 0
+            continue
+        }
+        if !alive(stage) || resting(nodes[i], i, env.tick) { continue }
+        let n = nodes[i].clone()
+        let s = plants[id].species.to_u64()
+        let age = env.tick - n.born
+        let luck = plantsim.chance(roll, i.to_u32(), 1)
+        if n.kind == 1 {
+            let manual = plants[id].manual
+            let want = leaf_want(n, species[s], manual)
+            if want > 0.0 && plants[id].b_leaf > 0.0 {
+                let area = std.num.min(plants[id].b_leaf * want / plants[id].w_leaf / LEAF_COST, species[s].leaf_max * 0.25)
+                n.leaf = std.num.min(n.leaf + area, leaf_most(n, species[s]))
+                plants[id].nitrogen = std.num.max(plants[id].nitrogen - area * species[s].need_n, 0.0)
+                plants[id].phosphorus = std.num.max(plants[id].phosphorus - area * species[s].need_p, 0.0)
+                plants[id].potassium = std.num.max(plants[id].potassium - area * species[s].need_k, 0.0)
+            } else if n.leaf > 0.0 && (n.radius > leafy_radius(manual) || n.food < 0.05) {
+                n.leaf = if n.leaf < 0.004 { 0.0 } else { n.leaf * 0.98 }
+            }
+            // Fruit sets on lit twigs, ripens over three days, then lets go.
+            if n.fruit > 0.0 {
+                n.fruit += 1.0 / 72.0
+                if n.fruit >= 1.0 && luck < 0.02 + env.wind * 0.012 {
+                    n.fruit = 0.0
+                    drop_seed(mut env, species, mut plants, height, mut events, n, id, roll + i.to_u32())
+                }
+            } else if stage == 4 && n.leaf > 0.03 && n.food > 0.25 && luck < 0.04 && plants[id].fruit_store >= species[s].fruit_cost {
+                n.fruit = 0.01
+                plants[id].fruit_store -= species[s].fruit_cost
+                plants[id].nitrogen = std.num.max(plants[id].nitrogen - species[s].need_n * 0.7, 0.0)
+                plants[id].phosphorus = std.num.max(plants[id].phosphorus - species[s].need_p * 1.1, 0.0)
+                plants[id].potassium = std.num.max(plants[id].potassium - species[s].need_k * 0.9, 0.0)
+                say(mut env, mut events, 7, id.to_u32(), n.x, n.y, n.z, 0.0)
+            }
+            // In a drought a plant sheds leaves it can't water. Bare, unlit twigs die back.
+            if plants[id].water_ok < 0.12 && n.leaf > 0.0 { n.leaf *= 0.993 }
+            if manual == 0 && n.leaf == 0.0 && n.pipe == 0.0 && n.tip == 0 && age > 360 && n.parent != plantsim.NONE && luck < 0.01 { n.kind = 0 }
+            if manual == 1 {
+                if n.tip == 1 { follow_order(mut env, mut nodes, mut n, i, height, kind, roll) }
+            } else if n.tip == 1 {
+                let lead = plantsim.lerp(0.80, 0.42, plants[id].genes.height)
+                let w = (0.03 + n.food * n.food) * power(lead, n.order)
+                if plants[id].w_shoot > 0.0 { n.saved += plants[id].b_shoot * w / plants[id].w_shoot }
+                if n.food < 0.07 && age > 72 {
+                    n.tip = 0
+                } else if n.saved >= species[s].shoot_step * SHOOT_COST && room_left(env, nodes, 4) {
+                    n.saved -= species[s].shoot_step * SHOOT_COST
+                    n.tip = 0
+                    extend_shoot(mut env, species[s], plants[id], mut nodes, n, i, height, kind, light, roll)
+                }
+            } else if (n.leaf > 0.02 && n.food > 0.3) || (n.parent == plantsim.NONE && plants[id].w_shoot == 0.0) {
+                // Sleeping buds wake where there is light, and faster when no end is growing.
+                let wake: f32 = if plants[id].w_shoot == 0.0 { 0.06 } else { 0.0009 * plants[id].genes.branching }
+                if luck < wake && n.order < 5 { n.tip = 1 }
+            }
+        } else {
+            if plants[id].manual == 1 {
+                if n.tip == 1 { follow_order(mut env, mut nodes, mut n, i, height, kind, roll) }
+            } else if n.tip == 1 {
+                if plants[id].w_root > 0.0 { n.saved += plants[id].b_root * root_weight(n) / plants[id].w_root }
+                let deep = std.num.max(plants[id].y - n.y, 0.0)
+                let cost = species[s].root_step * ROOT_COST * (1.0 + deep * 0.08)
+                if n.saved >= cost && room_left(env, nodes, 4) {
+                    n.saved -= cost
+                    n.tip = 0
+                    plants[id].phosphorus = std.num.max(plants[id].phosphorus - species[s].need_p * 0.02, 0.0)
+                    extend_root(mut env, species[s], plants[id], mut nodes, n, i, height, kind, water, nitrogen, phosphorus, potassium, roll)
+                }
+            } else {
+                let wake: f32 = if plants[id].w_root == 0.0 { 0.15 } else { 0.0024 * plants[id].genes.root_forks }
+                if luck < wake && n.order < 5 { n.tip = 1 }
+                // Fine roots live for weeks. They are given up sooner in poor soil or hard times.
+                if n.pipe == 0.0 && age > 240 && n.parent != plantsim.NONE {
+                    let end: f32 = if plants[id].sugar == 0.0 { 0.06 } else if n.food < 0.1 { 0.015 } else { 0.0075 }
+                    if plantsim.chance(roll, i.to_u32(), 2) < end { n.kind = 0 }
+                }
+            }
+        }
+        nodes[i] = n
+    }
+}
+
+/// A direction turned away from `d` by `angle`, at `around` radians about it, as a unit vector.
+fn fork_direction(dx: f32, dy: f32, dz: f32, angle: f32, around: f32) -> (f32, f32, f32) {
+    // Two directions square to d.
+    let ax: f32 = 0.0
+    let ay: f32 = 0.0
+    let az: f32 = 0.0
+    if std.f32.abs(dy) < 0.9 {
+        ax = dz
+        az = 0.0 - dx
+    } else {
+        ay = 0.0 - dz
+        az = dy
+    }
+    let size = std.f32.sqrt(ax * ax + ay * ay + az * az) + 0.000001
+    ax /= size
+    ay /= size
+    az /= size
+    let bx = dy * az - dz * ay
+    let by = dz * ax - dx * az
+    let bz = dx * ay - dy * ax
+    let c = std.f32.cos(angle)
+    let r = std.f32.sin(angle)
+    let u = std.f32.cos(around) * r
+    let v = std.f32.sin(around) * r
+    (dx * c + ax * u + bx * v, dy * c + ay * u + by * v, dz * c + az * u + bz * v)
+}
+
+fn inside(env: plantsim.Env, x: f32, z: f32) -> bool {
+    x > 0.3 && z > 0.3 && x < env.nx.to_f32() * env.cell - 0.3 && z < env.nz.to_f32() * env.cell - 0.3
+}
+
+/// Grows the next piece of an end that somebody has paid for, straight on with a little natural wander. Rock, water and
+/// the surface stop it.
+fn follow_order(mut env: plantsim.Env, mut nodes: [plantsim.Node], mut n: plantsim.Node, at: u64, height: [f32], kind: [u8], roll: u32) {
+    n.tip = 0
+    let left = n.saved
+    n.saved = 0.0
+    if left < 1.0 || !room_left(env, nodes, 4) { return }
+    let me = at.to_u32()
+    let x = n.dx + (plantsim.chance(roll, me, 61) - 0.5) * 0.16
+    let y = n.dy + (plantsim.chance(roll, me, 62) - 0.5) * 0.10
+    let z = n.dz + (plantsim.chance(roll, me, 63) - 0.5) * 0.16
+    let size = std.f32.sqrt(x * x + y * y + z * z) + 0.000001
+    x /= size
+    y /= size
+    z /= size
+    let nx = n.x + x * n.length
+    let ny = n.y + y * n.length
+    let nz = n.z + z * n.length
+    if !inside(env, nx, nz) || ny < env.cell || ny > env.ny.to_f32() * env.cell - 0.6 { return }
+    if kind[plantsim.cell_at(env, nx, ny, nz)] == plantsim.SOIL_ROCK { return }
+    let ground = plantsim.ground_at(env, height, nx, nz)
+    if if n.kind == 2 { ny > ground - 0.05 } else { ny < ground + 0.05 } { return }
+    push_node(mut env, mut nodes, plantsim.Node { kind: n.kind, plant: n.plant, parent: me, order: n.order, tip: 1, born: env.tick,
+        x: nx, y: ny, z: nz, dx: x, dy: y, dz: z, radius: if n.kind == 1 { TWIG } else { TWIG * 0.6 }, length: n.length, leaf: 0.0,
+        load: 0.0, fruit: 0.0, food: n.food, saved: left - 1.0, pipe: 0.0, level: 0 })
+}
+
+fn extend_shoot(mut env: plantsim.Env, s: plantsim.Species, p: plantsim.Plant, mut nodes: [plantsim.Node], from: plantsim.Node,
+                at: u64, height: [f32], kind: [u8], light: [f32], roll: u32) {
+    let me = at.to_u32()
+    let g = p.genes.clone()
+    let r1 = plantsim.chance(roll, me, 11) * 2.0 - 1.0
+    let r2 = plantsim.chance(roll, me, 12) * 2.0 - 1.0
+    let r3 = plantsim.chance(roll, me, 13) * 2.0 - 1.0
+    let reach = env.cell * 2.0
+    let gx = light[plantsim.cell_at(env, from.x + reach, from.y + reach, from.z)] - light[plantsim.cell_at(env, from.x - reach, from.y + reach, from.z)]
+    let gz = light[plantsim.cell_at(env, from.x, from.y + reach, from.z + reach)] - light[plantsim.cell_at(env, from.x, from.y + reach, from.z - reach)]
+    let up = if from.order == 0 { 0.4 + 0.45 * g.height } else { 0.0 - 0.05 + 0.24 * g.height }
+    let wobble: f32 = if from.order == 0 { 0.1 } else { 0.24 }
+    let x = from.dx + gx * 0.55 + r1 * wobble
+    let y = from.dy + up + r2 * wobble * 0.6
+    let z = from.dz + gz * 0.55 + r3 * wobble
+    let ground = plantsim.ground_at(env, height, from.x, from.z)
+    if from.y < ground + 0.4 && y < 0.1 { y = 0.25 }
+    let size = std.f32.sqrt(x * x + y * y + z * z) + 0.000001
+    x /= size
+    y /= size
+    z /= size
+    let step = s.shoot_step * std.f32.pow(0.88, from.order.to_f32()) * (0.75 + 0.25 * std.num.min(from.food, 1.0))
+    if from.order == 0 && p.shoots < 6 { step *= 0.45 }
+    let nx = from.x + x * step
+    let ny = from.y + y * step
+    let nz = from.z + z * step
+    if !inside(env, nx, nz) || ny > env.ny.to_f32() * env.cell - 0.6 || kind[plantsim.cell_at(env, nx, ny, nz)] == plantsim.SOIL_ROCK { return }
+    let new = plantsim.Node { kind: 1, plant: from.plant, parent: me, order: from.order, tip: 1, born: env.tick,
+        x: nx, y: ny, z: nz, dx: x, dy: y, dz: z, radius: TWIG, length: step, leaf: 0.0, load: 0.0, fruit: 0.0,
+        food: from.food, saved: 0.0, pipe: 0.0, level: 0 }
+    push_node(mut env, mut nodes, new)
+    let old_enough = from.order > 0 || p.shoots > 4
+    if from.order < 4 && old_enough && plantsim.chance(roll, me, 14) < 0.1 + 0.55 * g.branching {
+        let around = me.to_f32() * 2.399963 + r1
+        let angle = s.branch_angle * plantsim.lerp(1.3, 0.75, g.height) * (0.85 + 0.3 * plantsim.chance(roll, me, 15))
+        let (bx, by, bz) = fork_direction(from.dx, from.dy, from.dz, angle, around)
+        if by < 0.0 - 0.25 { by = 0.0 - 0.25 }
+        let size2 = std.f32.sqrt(bx * bx + by * by + bz * bz) + 0.000001
+        let len = step * 0.8
+        let fx = from.x + bx / size2 * len
+        let fy = from.y + by / size2 * len
+        let fz = from.z + bz / size2 * len
+        if inside(env, fx, fz) && fy > ground + 0.05 {
+            new.order = from.order + 1
+            new.x = fx
+            new.y = fy
+            new.z = fz
+            new.dx = bx / size2
+            new.dy = by / size2
+            new.dz = bz / size2
+            new.length = len
+            push_node(mut env, mut nodes, new)
+        }
+    }
+}
+
+fn extend_root(mut env: plantsim.Env, s: plantsim.Species, p: plantsim.Plant, mut nodes: [plantsim.Node], from: plantsim.Node,
+               at: u64, height: [f32], kind: [u8], water: [f32], nitrogen: [f32], phosphorus: [f32], potassium: [f32], roll: u32) {
+    let me = at.to_u32()
+    let g = p.genes.clone()
+    let r1 = plantsim.chance(roll, me, 21) * 2.0 - 1.0
+    let r2 = plantsim.chance(roll, me, 22) * 2.0 - 1.0
+    let r3 = plantsim.chance(roll, me, 23) * 2.0 - 1.0
+    let deep = plantsim.ground_at(env, height, from.x, from.z) - from.y
+    // Each root heads for the depth its genes ask for. Side roots of one plant spread over a range of depths.
+    let vary = 0.45 + 0.75 * plantsim.chance(env.seed, from.plant * 131 + from.order, me / 7)
+    let goal = plantsim.lerp(0.3, 7.0, g.depth * g.depth) * (if from.order == 0 { 1.0 } else { vary })
+    let pull = plantsim.clamp((deep - goal) / 0.8, 0.0 - 1.0, 1.0)
+    let x = from.dx + r1 * 0.3
+    let y = from.dy * 0.75 + pull * 0.6 + r2 * 0.12
+    let z = from.dz + r3 * 0.3
+    // Turn towards the better side, judged a little way ahead to the left and right.
+    let ahead = env.cell * 1.6
+    let left = plantsim.cell_at(env, from.x + (from.dx - from.dz) * ahead, from.y + from.dy * ahead, from.z + (from.dz + from.dx) * ahead)
+    let right = plantsim.cell_at(env, from.x + (from.dx + from.dz) * ahead, from.y + from.dy * ahead, from.z + (from.dz - from.dx) * ahead)
+    let turn = plantsim.clamp((richness(p, water[left], nitrogen[left], phosphorus[left], potassium[left]) - richness(p, water[right], nitrogen[right], phosphorus[right], potassium[right])) * 2.0, 0.0 - 0.5, 0.5)
+    x -= from.dz * turn
+    z += from.dx * turn
+    let step = s.root_step * (0.8 + 0.2 * plantsim.chance(roll, me, 26))
+    for tries in 0u32..3u32 {
+        let size = std.f32.sqrt(x * x + y * y + z * z) + 0.000001
+        let nx = from.x + x / size * step
+        let ny = from.y + y / size * step
+        let nz = from.z + z / size * step
+        if !inside(env, nx, nz) || ny < env.cell { return }
+        let into = kind[plantsim.cell_at(env, nx, ny, nz)]
+        let above = ny > plantsim.ground_at(env, height, nx, nz) - 0.06
+        if into != plantsim.SOIL_ROCK && !above {
+            let new = plantsim.Node { kind: 2, plant: from.plant, parent: me, order: from.order, tip: 1, born: env.tick,
+                x: nx, y: ny, z: nz, dx: x / size, dy: y / size, dz: z / size, radius: TWIG * 0.6, length: step, leaf: 0.0,
+                load: 0.0, fruit: 0.0, food: from.food, saved: 0.0, pipe: 0.0, level: 0 }
+            push_node(mut env, mut nodes, new)
+            if from.order < 4 && plantsim.chance(roll, me, 24) < 0.12 + 0.5 * g.root_forks {
+                let (bx, by, bz) = fork_direction(from.dx, from.dy, from.dz, 1.15, me.to_f32() * 2.399963 + r2)
+                let sx = from.x + bx * step
+                let sy = from.y + by * step
+                let sz = from.z + bz * step
+                if inside(env, sx, sz) && sy > env.cell && sy < plantsim.ground_at(env, height, sx, sz) - 0.06
+                    && kind[plantsim.cell_at(env, sx, sy, sz)] != plantsim.SOIL_ROCK {
+                    new.order = from.order + 1
+                    new.x = sx
+                    new.y = sy
+                    new.z = sz
+                    new.dx = bx
+                    new.dy = by
+                    new.dz = bz
+                    push_node(mut env, mut nodes, new)
+                }
+            }
+            return
+        }
+        // Rock stops most of the ends that meet it, and the rest slide along it. Open air turns them down.
+        if into == plantsim.SOIL_ROCK {
+            if plantsim.chance(roll, me, 27) < 0.93 { return }
+            y = 0.02
+            x += r3 * 0.4
+            z += r1 * 0.4
+        } else {
+            y = 0.0 - 0.5
+        }
+    }
+}
+
+fn drop_seed(mut env: plantsim.Env, species: [plantsim.Species], mut plants: [plantsim.Plant], height: [f32],
+             mut events: [plantsim.Event], from: plantsim.Node, mother: u64, roll: u32) {
+    plants[mother].seeds += 1
+    let s = plants[mother].species.to_u64()
+    let fall = std.num.max(from.y - plantsim.ground_at(env, height, from.x, from.z), 0.0)
+    let drift = species[s].seed_drift * env.wind * fall * (0.4 + 1.2 * plantsim.chance(roll, 41, 0))
+    let around = plantsim.chance(roll, 42, 0) * std.f32.TAU
+    let toss = 0.8 + 2.4 * plantsim.chance(roll, 43, 0)
+    let x = from.x + env.wind_x * drift + std.f32.cos(around) * toss
+    let z = from.z + env.wind_z * drift + std.f32.sin(around) * toss
+    say(mut env, mut events, 6, mother.to_u32(), from.x, from.y, from.z, plants[mother].species.to_f32())
+    if !inside(env, x, z) { return }
+    let kind = plants[mother].species
+    let genes = plants[mother].genes.clone()
+    let founder = plants[mother].founder
+    let generation = plants[mother].generation + 1
+    let _ = sow(env, species, mut plants, height, kind, x, z, genes, founder, generation)
+}
+
+/// Puts a seed in the first empty slot. Returns the slot, or `NONE` when every slot is taken.
+pub fn sow(env: plantsim.Env, species: [plantsim.Species], mut plants: [plantsim.Plant], height: [f32], kind: u32, x: f32, z: f32,
+           genes: plantsim.Genes, founder: u32, generation: u32) -> u32 {
+    let g = genes.clone()
+    for id in 0..plants.len() {
+        if plants[id].stage != 0 || id.to_u32() == env.player { continue }
+        let s = species[kind.to_u64()].clone()
+        plants[id] = plantsim.Plant {
+            stage: 1, species: kind, founder: if founder == plantsim.NONE { id.to_u32() } else { founder }, generation: generation,
+            born: env.tick, died: 0, cause: 0, seeds: 0, children: 0,
+            x: x, y: plantsim.ground_at(env, height, x, z), z: z, genes: g,
+            sugar: s.seed_sugar, water: 0.35, nitrogen: s.need_n * 0.8, phosphorus: s.need_p * 0.8, potassium: s.need_k * 0.8, carbon: 6.0, health: 1.0,
+            light_ok: 1.0, water_ok: 1.0, nitrogen_ok: 1.0, phosphorus_ok: 1.0, potassium_ok: 1.0,
+            leaf_area: 0.0, wood: 0.0, root_length: 0.0, shoots: 0, roots: 0, height: 0.0, spread: 0.0, root_depth: 0.0, root_spread: 0.0,
+            income: 0.0, upkeep: 0.0, manual: 0, w_shoot: 0.0, w_root: 0.0, w_leaf: 0.0,
+            b_shoot: 0.0, b_root: 0.0, b_leaf: 0.0, fruit_store: 0.0, transpire: 0.0, uptake: 0.0, n_shoot: 0, n_root: 0, mean_income: 0.02, mean_upkeep: 0.004
+        }
+        return id.to_u32()
+    }
+    plantsim.NONE
+}
+
+/// Seeds sprout where there is light, damp and room, or fail after twelve days.
+pub fn sprout(mut env: plantsim.Env, mut plants: [plantsim.Plant], mut nodes: [plantsim.Node], kind: [u8], light: [f32], water: [f32], mut events: [plantsim.Event]) {
+    for id in 0..plants.len() {
+        if plants[id].stage != 1 { continue }
+        let x = plants[id].x
+        let y = plants[id].y
+        let z = plants[id].z
+        let age = env.tick - plants[id].born
+        if age > 12 * DAY {
+            plants[id].stage = if id.to_u32() == env.player { 5 } else { 0 }
+            plants[id].died = env.tick
+            plants[id].cause = 4
+            continue
+        }
+        // The player's seed opens at once, and then waits for the player.
+        if ((age < 20 || env.daylight < 0.4) && id.to_u32() != env.player) || !room_left(env, nodes, 8) { continue }
+        // Nothing sprouts in a pond or under a boulder.
+        if kind[plantsim.cell_at(env, x, y + env.cell * 0.6, z)] != plantsim.SOIL_AIR && id.to_u32() != env.player { continue }
+        let lit = light[plantsim.cell_at(env, x, y + env.cell, z)]
+        let damp = water[plantsim.cell_at(env, x, y - env.cell * 0.6, z)]
+        if (lit < 0.15 || damp < 0.09) && id.to_u32() != env.player { continue }
+        let crowded = false
+        let kin: u32 = 0
+        for other in 0..plants.len() {
+            if other != id && alive(plants[other].stage) {
+                let dx = plants[other].x - x
+                let dz = plants[other].z - z
+                let far = dx * dx + dz * dz
+                if far < 0.8 { crowded = true }
+                // Pests and browsers find seedlings easily among many of their own kind.
+                if far < 25.0 && plants[other].species == plants[id].species { kin += 1 }
+            }
+        }
+        // Mice and birds eat nine in ten of the wild forest's seeds. The player's own line is spared.
+        let wild = plants[id].generation > 0 && plants[id].founder != env.player
+        let eaten = wild && (kin > 1 || plantsim.chance(env.seed + 977, id.to_u32(), plants[id].born) < 0.9)
+        if (crowded || eaten) && id.to_u32() != env.player {
+            plants[id].stage = 0
+            continue
+        }
+        plants[id].stage = 2
+        let base = plantsim.Node { kind: 1, plant: id.to_u32(), parent: plantsim.NONE, order: 0, tip: 1, born: env.tick,
+            x: x, y: y + 0.08, z: z, dx: 0.0, dy: 1.0, dz: 0.0, radius: TWIG, length: 0.08, leaf: if plants[id].manual == 1 { 0.0 } else { 0.09 }, load: 0.0, fruit: 0.0,
+            food: lit, saved: 0.0, pipe: 0.0, level: 0 }
+        push_node(mut env, mut nodes, base)
+        let around = plantsim.chance(env.seed, id.to_u32(), env.tick) * std.f32.TAU
+        base.kind = 2
+        base.leaf = 0.0
+        base.y = y - 0.12
+        base.length = 0.12
+        base.dy = 0.0 - 1.0
+        base.food = 0.5
+        push_node(mut env, mut nodes, base)
+        say(mut env, mut events, 1, id.to_u32(), x, y, z, 0.0)
+        // Somebody who grows it by hand starts with one node above the ground and one below.
+        if plants[id].manual == 1 { continue }
+        // Three first roots, so a shallow rooter can start in every direction.
+        let first = env.node_count - 1
+        for k in 0u32..2u32 {
+            let turn = around + k.to_f32() * std.f32.PI
+            base.parent = first
+            base.order = 1
+            base.dx = std.f32.cos(turn) * 0.8
+            base.dz = std.f32.sin(turn) * 0.8
+            base.dy = 0.0 - 0.6
+            base.x = x + base.dx * 0.12
+            base.y = y - 0.12 - 0.07
+            base.z = z + base.dz * 0.12
+            push_node(mut env, mut nodes, base)
+        }
+    }
+}
+
+/// Thickens wood to carry what it holds, breaks what the wind overloads, and measures each plant.
+pub fn shape(mut env: plantsim.Env, species: [plantsim.Species], mut plants: [plantsim.Plant], mut nodes: [plantsim.Node], mut events: [plantsim.Event]) {
+    let count = env.node_count.to_u64()
+    for p in mut plants {
+        p.wood = 0.0
+        p.height = 0.0
+        p.spread = 0.0
+        p.root_depth = 0.0
+        p.root_spread = 0.0
+        if p.stage == 5 && env.tick - p.died > 18 * DAY { p.shoots = 0 }
+    }
+    for i in 0..count {
+        nodes[i].load = nodes[i].leaf
+        nodes[i].pipe = 0.0
+        if nodes[i].kind == 0 { continue }
+        let id = nodes[i].plant.to_u64()
+        let up = nodes[i].parent
+        if up != plantsim.NONE && nodes[up.to_u64()].kind == 0 { nodes[i].kind = 0 }
+        if plants[id].stage == 5 && env.tick - plants[id].died > 18 * DAY { nodes[i].kind = 0 }
+    }
+    for back in 0..count {
+        let i = count - 1 - back
+        if nodes[i].kind == 0 { continue }
+        let n = nodes[i].clone()
+        let id = n.plant.to_u64()
+        let s = plants[id].species.to_u64()
+        let least: f32 = if n.kind == 1 { TWIG } else { TWIG * 0.6 }
+        // Stems need sapwood for the leaves they feed. Roots and old wood add up what joins them.
+        let sap: f32 = if n.kind == 1 { n.load * 0.00014 } else { 0.0 }
+        let joined: f32 = if n.kind == 1 { n.pipe * 0.8 } else { n.pipe * 0.55 }
+        let target = std.f32.sqrt(std.num.max(std.num.max(joined, sap), least * least))
+        if n.kind == 2 && n.pipe > 0.0 && plants[id].stage != 5 {
+            // Roots start like strings. With the years those that carry others thicken, most of all near the stem, to
+            // match the trunk they hold up.
+            let trunk = std.f32.sqrt(plants[id].leaf_area * 0.00014)
+            let ax = n.x - plants[id].x
+            let ay = n.y - plants[id].y
+            let az = n.z - plants[id].z
+            let away = std.f32.sqrt(ax * ax + ay * ay + az * az)
+            let age = (env.tick - n.born).to_f32() / DAY.to_f32()
+            let grown = trunk * power(0.85, n.order) / (1.0 + away * 0.6) * age / (age + 4.0)
+            if grown > n.radius { n.radius += (grown - n.radius) * 0.35 }
+        }
+        if n.kind == 2 {
+            n.radius = std.num.max(n.radius, target)
+        } else if target > n.radius && alive(plants[id].stage) {
+            let next = n.radius + (target - n.radius) * 0.35
+            let volume = std.f32.PI * (next * next - n.radius * n.radius) * n.length
+            let cost = volume * species[s].wood_cost
+            // Wood never takes the sugar kept back for bad days.
+            if plants[id].sugar - cost > kept_back(plants[id]) * 0.6 {
+                plants[id].sugar -= cost
+                n.radius = next
+            }
+        }
+        if n.kind == 1 { plants[id].wood += std.f32.PI * n.radius * n.radius * n.length }
+        let dx = n.x - plants[id].x
+        let dz = n.z - plants[id].z
+        let out = std.f32.sqrt(dx * dx + dz * dz)
+        if n.kind == 1 {
+            plants[id].height = std.num.max(plants[id].height, n.y - plants[id].y)
+            plants[id].spread = std.num.max(plants[id].spread, out)
+        } else {
+            plants[id].root_depth = std.num.max(plants[id].root_depth, plants[id].y - n.y)
+            plants[id].root_spread = std.num.max(plants[id].root_spread, out)
+        }
+        nodes[i] = n
+        if n.kind == 1 && n.parent != plantsim.NONE && n.load > 0.6 && env.wind > 8.0 && plants[id].stage != 5 {
+            let push = env.wind * env.wind * n.load * std.f32.sqrt(n.load) * 0.000000003
+            let hold = n.radius * n.radius * n.radius * species[s].wood_strength
+            if push > hold * (0.7 + 1.6 * plantsim.chance(env.seed + env.tick, i.to_u32(), 51)) {
+                nodes[i].kind = 0
+                say(mut env, mut events, 5, id.to_u32(), n.x, n.y, n.z, n.load)
+                continue
+            }
+        }
+        if n.parent != plantsim.NONE {
+            let up = n.parent.to_u64()
+            nodes[up].load += n.load
+            nodes[up].pipe += n.radius * n.radius
+        }
+    }
+    for id in 0..plants.len() {
+        if plants[id].stage == 5 && env.tick - plants[id].died > 18 * DAY && id.to_u32() != env.player { plants[id].stage = 0 }
+    }
+}
+
+/// Removes dead nodes and closes the gaps, keeping parents before children.
+pub fn pack(mut env: plantsim.Env, mut nodes: [plantsim.Node]) {
+    let count = env.node_count.to_u64()
+    let dead: u64 = 0
+    // A node dies with its parent, however long the chain.
+    for i in 0..count {
+        let up = nodes[i].parent
+        if nodes[i].kind != 0 && up != plantsim.NONE && nodes[up.to_u64()].kind == 0 { nodes[i].kind = 0 }
+        if nodes[i].kind == 0 { dead += 1 }
+    }
+    if dead * 20 < count { return }
+    let next: u64 = 0
+    for i in 0..count {
+        if nodes[i].kind == 0 { continue }
+        let n = nodes[i].clone()
+        // `pipe` holds each moved node's new index until its children have read it.
+        nodes[i].pipe = next.to_f32()
+        if n.parent != plantsim.NONE { n.parent = nodes[n.parent.to_u64()].pipe.to_u32() }
+        // Never overwrite a slot whose new index is still needed: move after everyone has looked.
+        nodes[i].parent = n.parent
+        next += 1
+    }
+    let to: u64 = 0
+    for i in 0..count {
+        if nodes[i].kind == 0 { continue }
+        if to != i { nodes[to] = nodes[i].clone() }
+        to += 1
+    }
+    env.node_count = to.to_u32()
+    env.packs += 1
+}
