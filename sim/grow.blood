@@ -99,8 +99,8 @@ pub fn exchange(env: plantsim.Env, species: [plantsim.Species], mut plants: [pla
         let hours: f32 = if kind == 2 && nodes[i].tip == 0 { 3.0 } else { 1.0 }
         let c = plantsim.cell_at(env, nodes[i].x, nodes[i].y, nodes[i].z)
         let age = (env.tick - nodes[i].born).to_f32()
-        // Old roots are mostly dead wood, and cost little for their thickness.
-        plants[id].upkeep += nodes[i].radius * nodes[i].radius * length * (if kind == 1 { 2.6 } else { 0.4 }) * hours
+        // Thick roots are mostly dead wood. What they cost to keep goes by their length, below.
+        if kind == 1 { plants[id].upkeep += nodes[i].radius * nodes[i].radius * length * 2.6 * hours }
         if kind == 1 {
             let l = light[c]
             let leaf = nodes[i].leaf
@@ -765,7 +765,7 @@ pub fn shape(mut env: plantsim.Env, species: [plantsim.Species], mut plants: [pl
             let az = n.z - plants[id].z
             let away = std.f32.sqrt(ax * ax + ay * ay + az * az)
             let age = (env.tick - n.born).to_f32() / DAY.to_f32()
-            let grown = trunk * 0.85 * power(0.72, n.order) / (1.0 + away * 0.9) * age / (age + 6.0)
+            let grown = trunk * power(0.85, n.order) / (1.0 + away * 0.6) * age / (age + 4.0)
             if grown > n.radius { n.radius += (grown - n.radius) * 0.35 }
         }
         if n.kind == 2 {

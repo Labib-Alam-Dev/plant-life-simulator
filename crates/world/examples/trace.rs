@@ -7,7 +7,7 @@ fn main() {
     let genes = species()[*a.get(2).unwrap_or(&kind) as usize].genes;
     let mut w = forest(*a.get(1).unwrap_or(&9000), Size::SMALL);
     w.plant_player(kind);
-    let mut bot = Bot::new(genes, 5);
+    let mut bot = Bot::new(genes, w.env.seed * 31 + kind + 7);
     let me = w.env.player;
     let (mut sprouted, mut died, mut dropped) = (0, [0; 6], 0);
     let p = w.player().unwrap();

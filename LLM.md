@@ -98,3 +98,9 @@ After any change to `sim/` or species traits, run `evolve` and then `contest`.
   and in the bog at the surface. Loam and sand have poorer topsoil. Leaves wait while something they need is missing, so
   a young plant can always afford to dig. Evolved the oak again. On 6 fresh small worlds, copying won 17 of 18 games,
   growing like another species 5 of 36, and random growth 10 of 18. Pine forgives most: middling growth wins there too.
+- 2026-12-28: Measured 75 to 113 frames per second on the owner's PC with the new underground. Mineral stains are now
+  muted and take the soil's own grain, because the first ones looked like paint. Main roots start as wide as the trunk.
+- 2026-12-28: Root thickness no longer costs sunlight, a seedling's first roots are cheap so that a wrong guess about water
+  can be mended, and oaks need less nitrogen. On 12 small worlds, copying won 83% of 36 games (oak 10, pine 11 and birch
+  9 of 12), growing like another species 28% of 72. This replaces the smaller count above, which was a lucky set. Middling
+  growth still wins often for oak (8 of 12) and pine (10 of 12).

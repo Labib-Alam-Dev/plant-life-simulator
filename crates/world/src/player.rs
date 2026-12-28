@@ -122,7 +122,9 @@ impl World {
                 let pieces: usize = self.arms(node, what).iter().map(|&dir| self.run(node, dir).len()).sum();
                 let long = self.piece_length(node) * pieces.max(1) as f32;
                 // Roots need nothing from the ground, so a thirsty or starved plant can always look for more.
-                if root { build(ROOT_COST * long, 0.0, 0.0) } else { build(SHOOT_COST * long, 0.10 * long, 0.06 * long) }
+                // A seedling's first ones are cheap, so that one bad guess about where the water is can be mended.
+                let young = 0.35 + 0.65 * (self.plants[n.plant as usize].roots as f32 / 20.0).min(1.0);
+                if root { build(ROOT_COST * long * young, 0.0, 0.0) } else { build(SHOOT_COST * long, 0.10 * long, 0.06 * long) }
             }
         }
     }

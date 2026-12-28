@@ -379,11 +379,13 @@ impl Shape {
             let young = smooth(0.012, 0.004, radius);
             vec3(0.62, 0.46, 0.34).lerp(vec3(0.94, 0.86, 0.72), young) * (0.9 + 0.1 * (at.y * 9.0).sin())
         };
+        let trunk = self.nodes.iter().find(|n| n.kind == part::SHOOT && n.parent == NONE).map_or(0.0, |n| n.radius);
         for limb in self.limbs(part::ROOT) {
             let first = &self.nodes[limb[0]];
             let mut tube = Tube { wander: 0.05, ..default() };
             let base = first.parent == NONE;
-            let start = if base { first.radius * 1.3 } else { (first.radius * 1.3).min(self.nodes[first.parent as usize].radius) };
+            // The main root starts as wide as the trunk above it.
+            let start = if base { trunk.max(first.radius * 1.3) } else { (first.radius * 1.3).min(self.nodes[first.parent as usize].radius) };
             // The shader needs the radius, to keep thin roots visible from afar.
             tube.add(pieces[limb[0]].from, start.max(thin), start.max(thin), 1.0);
             for (k, &i) in limb.iter().enumerate() {

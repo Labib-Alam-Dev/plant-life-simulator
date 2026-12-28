@@ -51,23 +51,23 @@ fn mineral_earth(share: vec4<f32>, face: vec2<f32>, wet: f32) -> vec4<f32> {
     let speck = noise2(face * 74.0);
     // Pale green salts that bloom in crusts.
     let crust = smoothstep(0.44, 0.60, grain + (speck - 0.5) * 0.25);
-    let nitrate = mix(vec3(0.17, 0.21, 0.055), vec3(0.58, 0.64, 0.27), crust);
+    let nitrate = mix(vec3(0.19, 0.185, 0.070), vec3(0.45, 0.47, 0.27), crust);
     // Rusty nodules in reddish earth.
     let nodule = smoothstep(0.52, 0.66, noise2(face * 11.0) * 0.75 + speck * 0.25);
-    let phosphate = mix(vec3(0.27, 0.095, 0.030), vec3(0.74, 0.31, 0.075), nodule) * (0.85 + 0.3 * speck);
+    let phosphate = mix(vec3(0.22, 0.095, 0.042), vec3(0.50, 0.225, 0.080), nodule) * (0.85 + 0.3 * speck);
     // Pink and violet veins that follow the bedding.
     let vein = smoothstep(0.50, 0.62, fbm(vec2(face.x * 2.4 + grain * 1.6, face.y * 11.0), 3));
-    let potash = mix(vec3(0.175, 0.075, 0.125), vec3(0.60, 0.30, 0.47), vein) * (0.85 + 0.3 * speck);
+    let potash = mix(vec3(0.165, 0.090, 0.105), vec3(0.45, 0.27, 0.33), vein) * (0.85 + 0.3 * speck);
     // Soaked earth with water standing in its pores.
-    let glint = smoothstep(0.62, 0.74, noise2(face * 6.0 + vec2(ambience.moment.x * 0.10, ambience.moment.x * 0.23)));
-    let spring = mix(vec3(0.020, 0.075, 0.125), vec3(0.15, 0.42, 0.60), glint * 0.65);
+    let glint = smoothstep(0.50, 0.80, fbm(face * vec2(9.0, 26.0) + vec2(ambience.moment.x * 0.10, ambience.moment.x * 0.35), 3));
+    let spring = mix(vec3(0.030, 0.058, 0.078), vec3(0.13, 0.27, 0.36), glint * 0.6);
     // Higher shares fill the soil from the grains outwards.
     let cover = clamp(share * 1.25 - (1.0 - smoothstep(0.25, 0.70, grain)) * 0.35 * (1.0 - share), vec4(0.0), vec4(1.0));
     let total = cover.x + cover.y + cover.z + cover.w;
     if total < 0.002 { return vec4(0.0); }
     var colour = (nitrate * cover.x + phosphate * cover.y + potash * cover.z + spring * cover.w) / total;
     colour *= 1.0 - 0.35 * wet * (1.0 - cover.w / total);
-    return vec4(colour, min(total, 1.0) * 0.92);
+    return vec4(colour, min(total, 1.0) * 0.85);
 }
 
 /// How far inside the patch being pointed at a place is: 1 in the middle, 0 at its edge.
@@ -77,33 +77,35 @@ fn within_shown(at: vec3<f32>) -> f32 {
     return max(1.0 - dot(d, d), 0.0);
 }
 
-/// The earth that patches in front of the cut are made of, seen through the space that was dug out. It is laid over
-/// the wall, so roots always stay in view.
-fn standing_earth(wall: vec3<f32>, at: vec3<f32>, pixel: vec2<f32>, along: vec2<f32>) -> vec3<f32> {
+/// The stain that patches in front of the cut leave on it, as seen from the eye. Its grain is the wall's own, so it
+/// looks like part of the soil. Roots always stay in view.
+fn standing_earth(wall: vec3<f32>, at: vec3<f32>, pixel: vec2<f32>, face: vec2<f32>) -> vec3<f32> {
     let to_eye = ambience.eye.xyz - at;
     let far = length(to_eye);
     let dir = to_eye / far;
-    let reach = min(far * 0.72, 11.0);
-    let steps = 26;
-    let step = reach / f32(steps);
-    var colour = wall;
+    let steps = 20;
+    let step = min(far * 0.72, 11.0) / f32(steps);
     var p = at + dir * step * hash2(pixel);
+    var met = vec4(0.0);
+    var lit = 0.0;
+    var wet = 0.0;
     for (var i = 0; i < steps; i++) {
         let place = p / extent.xyz;
         let held = textureSampleLevel(grid, grid_sampler, place, 0.0);
         let lump = textureSampleLevel(lumps, grid_sampler, place, 0.0);
-        let share = vec4(smoothstep(vec3(0.66), vec3(0.93), held.yzw), smoothstep(0.35, 0.9, lump.z));
-        let most = max(max(share.x, share.y), max(share.z, share.w));
-        if most > 0.02 && p.y < column(p.xz).x - 0.04 {
-            let face = vec2(dot(p.xz, along) + dot(p.xz, vec2(-along.y, along.x)) * 0.35, p.y);
-            let earth = mineral_earth(share, face, held.x);
-            let inside = within_shown(p);
-            let light = 1.0 + smoothstep(0.0, 0.25, inside) * (0.55 + 0.20 * sin(ambience.moment.x * 4.0));
-            colour = mix(colour, earth.rgb * light, 1.0 - exp(-earth.a * most * step * 3.0));
+        let share = vec4(smoothstep(vec3(0.60), vec3(0.97), held.yzw), smoothstep(0.30, 1.0, lump.z));
+        if max(max(share.x, share.y), max(share.z, share.w)) > 0.01 && p.y < column(p.xz).x - 0.04 {
+            met += share * step;
+            wet = max(wet, held.x);
+            lit = max(lit, within_shown(p));
         }
         p += dir * step;
     }
-    return colour;
+    let earth = mineral_earth(1.0 - exp(-met * 1.3), face, wet);
+    // Stones and grains of the wall show through.
+    let shade = clamp(dot(wall, vec3(0.3, 0.6, 0.1)) / 0.16, 0.55, 1.5);
+    let stained = mix(wall, earth.rgb * mix(1.0, shade, 0.5), earth.a);
+    return stained * (1.0 + smoothstep(0.0, 0.25, lit) * (0.75 + 0.25 * sin(ambience.moment.x * 4.0)));
 }
 
 @fragment
@@ -191,6 +193,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // A dark lip just under the turf.
     colour *= 0.62 + 0.38 * smoothstep(0.0, 0.10, depth);
-    if overlay == 0 { colour = standing_earth(colour, at, in.position.xy, vec2(ambience.cut.y, -ambience.cut.x)); }
+    if overlay == 0 { colour = standing_earth(colour, at, in.position.xy, face); }
     return vec4(colour * mix(1.25, 0.95, ambience.moment.w), 1.0);
 }
