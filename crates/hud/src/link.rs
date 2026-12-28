@@ -25,16 +25,16 @@ pub fn overlay_colors(overlay: Overlay) -> [Color; 4] {
     }.map(|[r, g, b]| Color::linear_rgb(r, g, b))
 }
 
-/// Colours of the materials and patches, for the legend. The scene draws the points of the grid in the same ones.
+/// Colours of the materials and patches, for the legend. They match the stains in `soil.wesl`.
 pub const SOIL_COLORS: [(&str, Color); 10] = [
     ("Loam", Color::linear_rgb(0.185, 0.110, 0.055)),
     ("Sand", Color::linear_rgb(0.55, 0.43, 0.27)),
     ("Peat", Color::linear_rgb(0.05, 0.03, 0.016)),
-    ("Clay", Color::linear_rgb(0.58, 0.24, 0.12)),
-    ("Gravel", Color::linear_rgb(0.45, 0.44, 0.41)),
+    ("Clay", Color::linear_rgb(0.35, 0.145, 0.072)),
+    ("Gravel", Color::linear_rgb(0.28, 0.26, 0.23)),
     ("Rock", Color::linear_rgb(0.20, 0.20, 0.22)),
-    ("Spring", Color::linear_rgb(0.05, 0.36, 0.85)),
-    ("Nitrogen", Color::linear_rgb(0.45, 0.85, 0.16)),
-    ("Phosphorus", Color::linear_rgb(1.0, 0.36, 0.07)),
-    ("Potassium", Color::linear_rgb(0.72, 0.16, 0.80)),
+    ("Spring", Color::linear_rgb(0.06, 0.16, 0.24)),
+    ("Nitrogen", Color::linear_rgb(0.41, 0.43, 0.21)),
+    ("Phosphorus", Color::linear_rgb(0.48, 0.20, 0.075)),
+    ("Potassium", Color::linear_rgb(0.41, 0.23, 0.29)),
 ];

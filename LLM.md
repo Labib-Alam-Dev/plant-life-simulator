@@ -104,3 +104,5 @@ After any change to `sim/` or species traits, run `evolve` and then `contest`.
   can be mended, and oaks need less nitrogen. On 12 small worlds, copying won 83% of 36 games (oak 10, pine 11 and birch
   9 of 12), growing like another species 28% of 72. This replaces the smaller count above, which was a lucky set. Middling
   growth still wins often for oak (8 of 12) and pine (10 of 12).
+- 2026-12-28: The colour key underground uses the same muted colours as the soil stains. 67 to 112 frames per second on
+  the owner's PC.
