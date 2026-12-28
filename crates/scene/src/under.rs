@@ -20,6 +20,13 @@ use crate::stage::{Stage, land_changed};
 const SLICES: usize = 8;
 /// Metres of bedrock shown below the bottom of the world.
 const DEEPER: f32 = 80.0;
+/// Layers of soil that can be seen at once: the one at the cut, and more behind it. Only the last hides what is behind it.
+const LAYERS: usize = 4;
+/// Metres between them.
+const APART: f32 = 1.5;
+/// Seconds from one flash of the other plants' roots to the next, and how long each lasts.
+const BEAT: f32 = 5.0;
+const FLASH: f32 = 1.7;
 
 /// The vertical plane where the soil is cut. Everything on the camera's side of it is dug away.
 #[derive(Resource, Default)]
@@ -31,11 +38,23 @@ pub struct Cut {
     offset: f32,
     /// The plant it goes through.
     core: Vec2,
+    /// Seconds since the last flash began.
+    beat: f32,
 }
 
 impl Cut {
     pub fn plane(&self) -> Vec4 {
-        vec4(self.normal.x, self.normal.y, self.offset, if self.open { 1.0 } else { 0.0 })
+        vec4(self.normal.x, self.normal.y, self.offset, if self.open { 1.0 + self.beat } else { 0.0 })
+    }
+
+    /// Seconds since the other plants' roots last began to flash.
+    pub fn beat(&self) -> f32 {
+        self.beat
+    }
+
+    /// True while the other plants' roots show through the soil.
+    pub fn is_flashing(&self) -> bool {
+        self.open && self.beat < FLASH
     }
 
     pub fn dug(&self, x: f32, z: f32) -> bool {
@@ -45,11 +64,10 @@ impl Cut {
 
 #[derive(Resource)]
 struct Wall {
-    entity: Entity,
-    mesh: Handle<Mesh>,
-    material: Handle<SoilMaterial>,
+    /// The see-through layers, and the solid one behind them.
+    parts: [(Entity, Handle<Mesh>, Handle<SoilMaterial>); 2],
     grid: Handle<Image>,
-    laid: Vec4,
+    laid: Vec3,
 }
 
 pub struct UnderPlugin;
@@ -74,7 +92,7 @@ fn build_wall(
     mut commands: Commands,
 ) {
     if let Some(old) = old {
-        commands.entity(old.entity).despawn();
+        for (entity, ..) in &old.parts { commands.entity(*entity).despawn() }
         commands.remove_resource::<Wall>();
     }
     let Some(game) = game else { return };
@@ -88,7 +106,7 @@ fn build_wall(
     let mut data = vec![0; land.nx * land.nz * game.world.env.ny as usize * 4];
     for z in 0..land.nz { copy_slice(&game.world, z, &mut data) }
     let grid = images.add(grid_image(&game.world, data));
-    let material = materials.add(SoilMaterial {
+    let material = SoilMaterial {
         shared: shared.0.clone(),
         grid: grid.clone(),
         columns: images.add(Image::new(flat, TextureDimension::D2, columns, TextureFormat::Rgba32Float, RenderAssetUsages::RENDER_WORLD)),
@@ -98,10 +116,14 @@ fn build_wall(
         shown: Vec4::ZERO,
         shown_tall: Vec4::ZERO,
         extent: vec4(land.wide, game.world.env.ny as f32 * land.cell, land.long, 0.0),
+        see_through: false,
+    };
+    let parts = [true, false].map(|see_through| {
+        let material = materials.add(SoilMaterial { see_through, ..material.clone() });
+        let entity = commands.spawn((MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden, NotShadowCaster, NotShadowReceiver)).id();
+        (entity, meshes.reserve_handle(), material)
     });
-    let mesh = meshes.reserve_handle();
-    let entity = commands.spawn((MeshMaterial3d(material.clone()), Transform::default(), Visibility::Hidden, NotShadowCaster, NotShadowReceiver)).id();
-    commands.insert_resource(Wall { entity, mesh, material, grid, laid: Vec4::ZERO });
+    commands.insert_resource(Wall { parts, grid, laid: Vec3::ZERO });
 }
 
 /// Turns the cut to face the camera, always through the core of the plant being looked at. Circling the plant turns it.
@@ -123,25 +145,30 @@ fn aim_cut(
     let was_open = cut.open;
     cut.open = view.underground;
     if cut.open != was_open {
-        commands.entity(wall.entity).insert(if cut.open { Visibility::Inherited } else { Visibility::Hidden });
+        for (entity, ..) in &wall.parts { commands.entity(*entity).insert(if cut.open { Visibility::Inherited } else { Visibility::Hidden }); }
     }
     if !cut.open { return }
+    cut.beat = if was_open { (cut.beat + time.delta_secs()) % BEAT } else { 0.0 };
 
     // Glides over when the camera flies from one plant to another.
     let core = focus.core.xz();
     cut.core = if was_open { cut.core.lerp(core, 1.0 - (-time.delta_secs() * 7.0).exp()) } else { core };
     cut.normal = (-focus.forward().xz()).normalize_or(Vec2::Y);
     cut.offset = cut.core.dot(cut.normal);
-    let plane = cut.plane();
+    let plane = cut.plane().truncate();
     if plane.distance_squared(wall.laid) > 1e-7 {
         wall.laid = plane;
-        meshes.insert(wall.mesh.id(), wall_mesh(&stage.land, &cut, focus.focus.xz())).expect("the handle was reserved for this mesh");
-        commands.entity(wall.entity).insert(Mesh3d(wall.mesh.clone()));
+        // The farthest see-through layer comes first, because they are drawn in this order.
+        let see_through: Vec<usize> = (0..LAYERS - 1).rev().collect();
+        for ((entity, mesh, _), layers) in wall.parts.iter().zip([&see_through[..], &[LAYERS - 1]]) {
+            meshes.insert(mesh.id(), wall_mesh(&stage.land, &cut, focus.focus.xz(), layers)).expect("the handle was reserved for this mesh");
+            commands.entity(*entity).insert(Mesh3d(mesh.clone()));
+        }
     }
 }
 
-/// A strip from the ground down to the bottom of the world, finest near the focus.
-fn wall_mesh(land: &Land, cut: &Cut, focus: Vec2) -> Mesh {
+/// For each layer, a strip from the ground down to the bottom of the world, finest near the focus.
+fn wall_mesh(land: &Land, cut: &Cut, focus: Vec2, layers: &[usize]) -> Mesh {
     let along = vec2(cut.normal.y, -cut.normal.x);
     let home = cut.normal * cut.offset + along * focus.dot(along);
     let mut spots = vec![0.0];
@@ -152,17 +179,18 @@ fn wall_mesh(land: &Land, cut: &Cut, focus: Vec2) -> Mesh {
         spots.extend([at, -at]);
     }
     spots.sort_by(f32::total_cmp);
-    let (mut places, mut normals, mut uvs, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for (i, &s) in spots.iter().enumerate() {
-        let p = home + along * s;
+    let (mut places, mut normals, mut uvs, mut depths, mut indices) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (&layer, (i, &s)) in layers.iter().flat_map(|l| spots.iter().enumerate().map(move |s| (l, s))) {
+        let p = home + along * s - cut.normal * (layer as f32 * APART);
         let top = land.ground(p.x, p.y) + 0.005;
         for (y, depth) in [(top, 0.0), (-DEEPER, top + DEEPER)] {
             places.push([p.x, y, p.y]);
             normals.push([cut.normal.x, 0.0, cut.normal.y]);
             uvs.push([p.dot(along), depth]);
+            depths.push([layer as f32, (LAYERS - 1) as f32]);
         }
         if i > 0 {
-            let k = i as u32 * 2;
+            let k = places.len() as u32 - 2;
             indices.extend([k - 2, k - 1, k, k, k - 1, k + 1]);
         }
     }
@@ -170,6 +198,7 @@ fn wall_mesh(land: &Land, cut: &Cut, focus: Vec2) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, places)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, depths)
         .with_inserted_indices(Indices::U32(indices))
 }
 
@@ -240,11 +269,13 @@ fn refresh_grid(
     let overlay = overlay_number(view.overlay);
     let patch = view.pointed.and_then(|cell| (game.world.patch[cell] as usize).checked_sub(1)).map(|i| game.world.patches[i]);
     let shown = patch.map_or(Vec4::ZERO, |p| vec4(p.x, p.y, p.z, p.wide));
-    if materials.get(&wall.material).is_some_and(|m| m.extent.w != overlay || m.shown != shown)
-        && let Some(mut material) = materials.get_mut(&wall.material) {
-        material.extent.w = overlay;
-        material.shown = shown;
-        material.shown_tall = Vec4::splat(patch.map_or(0.0, |p| p.tall));
+    for (.., material) in &wall.parts {
+        if materials.get(material).is_some_and(|m| m.extent.w != overlay || m.shown != shown)
+            && let Some(mut material) = materials.get_mut(material) {
+            material.extent.w = overlay;
+            material.shown = shown;
+            material.shown_tall = Vec4::splat(patch.map_or(0.0, |p| p.tall));
+        }
     }
 
     let sim = &game.world;
@@ -260,7 +291,9 @@ fn refresh_grid(
         *shown = game.revision;
         images.insert(wall.grid.id(), grid_image(sim, data.clone())).expect("the picture exists as long as the wall");
         // Materials hold on to the old picture until they change themselves.
-        if let Some(mut material) = materials.get_mut(&wall.material) { material.extent.w = overlay }
+        for (.., material) in &wall.parts {
+            if let Some(mut material) = materials.get_mut(material) { material.extent.w = overlay }
+        }
     }
 }
 

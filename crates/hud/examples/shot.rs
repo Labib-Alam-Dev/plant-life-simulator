@@ -22,7 +22,7 @@ use bevy::{
     winit::WinitPlugin,
 };
 use hud::{Action, HudPlugin, Page};
-use scene::{CameraFocus, Forest, PointerOnPanel, SceneCamera, ScenePlugin};
+use scene::{CameraFocus, Cut, Forest, PointerOnPanel, SceneCamera, ScenePlugin};
 use session::{Clock, Command, Game, Happened, Overlay, Screen, SessionPlugin, View};
 use world::{trial::Bot, DAY, Genes, NONE, Outcome, Size, World, event, part, species, stage};
 
@@ -43,6 +43,10 @@ enum Do {
     Release,
     Tap(KeyCode),
     Wait(u32),
+    /// Waits until the other plants' roots show through the soil.
+    Flash,
+    /// Waits until they don't.
+    Quiet,
     /// Moves the world on by hours.
     Hours(u32),
     Change(fn(&mut Game, &mut View)),
@@ -94,6 +98,9 @@ fn scene(name: &str) -> Option<Scene> {
         "cutaway" => game(1, 45, true, &[skip, Act(Action::Underground), Wait(14)]),
         "turned" => game(1, 45, true, &[skip, Act(Action::Underground), Wait(10), Act(Action::TurnCut(5.0)), Wait(14)]),
         "teacher" => game(0, 40, true, &[skip, Act(Action::FindTeacher), Act(Action::Underground), Wait(14)]),
+        "layers" => game(0, 40, true, &[skip, Act(Action::Underground), Wait(14), Quiet]),
+        "flash2" => game(0, 40, true, &[skip, Act(Action::Underground), Wait(14), Flash]),
+        "flash" => game(1, 45, true, &[skip, Act(Action::Underground), Wait(14), Flash]),
         "back" => game(1, 45, true, &[skip, Act(Action::Underground), Wait(10), Act(Action::TurnCut(5.0)), Act(Action::NextEnd), Wait(10), Act(Action::Unpick), Act(Action::Underground), Wait(14)]),
         "tip" => game(1, 45, true, &[skip, Point(200.0, 480.0), Wait(12)]),
         "tip2" => game(1, 45, true, &[skip, Point(1225.0, 690.0), Wait(12)]),
@@ -196,7 +203,7 @@ fn main() {
             _ => panic!("no screen called {name}"),
         }
     }
-    steps.push(Do::Wait(4));
+    if !matches!(steps.last(), Some(Do::Flash | Do::Quiet)) { steps.push(Do::Wait(4)) }
     app.insert_resource(Script { steps, wait: 0, file: file.clone(), shot: false })
         .add_systems(First, follow.before(bevy::ecs::message::MessageUpdateSystems))
         .run();
@@ -277,8 +284,9 @@ fn follow(
     clock: Res<Clock>,
     window: Single<(Entity, &mut Window), With<PrimaryWindow>>,
     eye: Query<(&Camera, &GlobalTransform), With<SceneCamera>>,
-    forest: Option<Res<Forest>>,
+    scene: (Option<Res<Forest>>, Option<Res<Cut>>),
 ) {
+    let (forest, cut) = scene;
     if script.wait > 0 || (game.is_some() && forest.is_some_and(|f| !f.is_ready())) {
         script.wait = script.wait.saturating_sub(1);
         return;
@@ -296,6 +304,8 @@ fn follow(
         script.wait = 8;
         return;
     }
+    if matches!(script.steps[0], Do::Flash) && cut.as_ref().is_some_and(|c| c.beat() > 0.3) { return }
+    if matches!(script.steps[0], Do::Quiet) && cut.is_some_and(|c| c.is_flashing()) { return }
     let step = script.steps.remove(0);
     script.wait = 3;
     let (entity, mut window) = window.into_inner();
@@ -317,6 +327,8 @@ fn follow(
     };
     match step {
         Do::Wait(frames) => script.wait = frames,
+        Do::Flash => script.wait = 1,
+        Do::Quiet => script.wait = 0,
         Do::Act(Action::Save) => { orders.write(Command::Save); }
         Do::Act(action) => { actions.write(action); }
         Do::Point(x, y) => point(Vec2::new(x, y) * scale),

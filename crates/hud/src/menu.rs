@@ -219,7 +219,7 @@ pub fn how_to_page(parent: &mut ChildSpawnerCommands) {
                     ("Learn from old trees", "Each kind of tree has a way of growing that suits its soil. The mature trees around you already do it. Fly to one of your kind, look at it underground, and read how it differs from you."),
                     ("Then grow like it", "First your seed needs roots that find water and minerals. Then you can upgrade its shoot to open the first leaf. Click a node, choose Extend or Split, and click the glowing points that it should grow to. Upgrade a node to split it further. Shape your roots like theirs."),
                     ("Earn and spend", "Leaves catch sunlight and carbon dioxide. Roots bring in water, nitrogen, phosphorus and potassium. Every move costs some of them. Now and then a node grows by itself, but far too seldom to live on."),
-                    ("Find the patches", "Minerals lie in coloured patches and water in springs. Rest the mouse on one underground to see how much it holds."),
+                    ("Find the patches", "Minerals lie in coloured patches and water in springs. Rest the mouse on one underground to see how much it holds. Your own hidden roots show in blue, and your rivals' roots flash in pink every 5 seconds."),
                 ] {
                     left.spawn((column(1.0), Pickable::IGNORE)).with_children(|one| {
                         one.spawn(bold(head, 15.0, LEAF));

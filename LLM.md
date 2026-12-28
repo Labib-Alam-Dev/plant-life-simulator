@@ -20,6 +20,8 @@ The owner's rules for the design, from 2026-12-28:
   shoot may grow, and the player buys the first leaf with an upgrade. Later leaves come by themselves.
 - Now and then a node extends, splits or upgrades by itself. Relying on that alone must do badly, or kill the plant.
 - Underground is one flat cut through the plant's core, which the player can turn. Never a box dug out around it.
+  The soil is see-through, with 2 to 4 more layers visible behind the cut. The player's roots show as an X-ray wherever
+  soil hides them, and everyone else's roots around flash the same way every 5 seconds. Bare roots look like themselves.
 - A day lasts 5 minutes at normal speed. The fastest speed is 50x.
 - Sunlight, carbon dioxide, water, nitrogen, phosphorus and potassium are the currency.
 - Minerals and springs lie in patches, at the depth where the habitat's own trees root. Pointing at one highlights it
@@ -123,3 +125,6 @@ After any change to `sim/` or species traits, run `evolve` and then `contest`.
   18% of 72, and random growth 16 of 36. Middling growth still wins often for oak (9 of 12) and pine (12 of 12).
   On 24 worlds, copying plants matured around day 42 (oak), 22 (pine) and 20 (birch). Seeds left alone died in all 72
   games, around day 22. Plants left alone after their first leaf won 7 of 72.
+- 2026-12-28: On the owner's feedback, the soil at the cut is see-through, with 3 more layers 1.5 m apart behind it
+  (`LAYERS` in `under.rs`; one mesh holds the see-through ones, drawn from back to front). `xray.wesl` draws hidden roots:
+  the player's always in blue, everyone else's in pink for 1.7 of every 5 seconds, within about 10 m of the view.

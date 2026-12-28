@@ -28,7 +28,8 @@ pub struct Uniform {
     pub shine: Vec4,
     /// Base of the player's plant, and the radius kept clear of grass around it.
     pub clearing: Vec4,
-    /// The soil cut: its normal along x and z, its distance, and 1 while it is open.
+    /// The soil cut: its normal along x and z, its distance, and 0 while it is closed, or else 1 plus the seconds since the
+    /// other plants' roots last began to flash.
     pub cut: Vec4,
     /// Where the camera is.
     pub eye: Vec4,

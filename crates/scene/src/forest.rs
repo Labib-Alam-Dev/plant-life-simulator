@@ -1,13 +1,14 @@
 //! Keeps a mesh for every plant, rebuilt on other threads as it grows, a few at a time and the most needed first.
 
 use bevy::ecs::system::SystemParam;
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, futures::check_ready};
 use session::{Clock, Game, View};
 use world::{NONE, Node, Plant, cause, part, stage};
 
 use crate::camera::SceneCamera;
-use crate::material::Palette;
+use crate::material::{Palette, PlantMaterial, XrayMaterial};
 use crate::stage::Stage;
 use crate::tree::{Shape, Surface, bead, scaly_bead};
 use crate::under::Cut;
@@ -53,6 +54,8 @@ struct Slot {
     wood: (Entity, Handle<Mesh>),
     leaves: (Entity, Handle<Mesh>),
     roots: (Entity, Handle<Mesh>),
+    /// The same roots again, seen through the soil.
+    xray: Entity,
     tops: Part,
     below: Part,
     growing: bool,
@@ -120,6 +123,7 @@ fn match_slots(
         };
         let (wood, leaves, roots) = (part(&palette.bark[species]), part(&palette.leaves[species]), part(&palette.roots));
         commands.entity(roots.0).insert(at);
+        let xray = commands.spawn((at, Visibility::Hidden, MeshMaterial3d(palette.xray.clone()), NotShadowCaster, NotShadowReceiver)).id();
         let stem = commands.spawn((at, Visibility::Inherited)).add_children(&[wood.0, leaves.0]).id();
         *slot = Some(Slot {
             born: plant.born,
@@ -128,6 +132,7 @@ fn match_slots(
             wood,
             leaves,
             roots,
+            xray,
             tops: Part::default(),
             below: Part::default(),
             growing: false,
@@ -141,6 +146,7 @@ impl Slot {
     fn despawn(self, commands: &mut Commands) {
         commands.entity(self.stem).despawn();
         commands.entity(self.roots.0).despawn();
+        commands.entity(self.xray).despawn();
     }
 }
 
@@ -172,6 +178,11 @@ fn collect(mut forest: ResMut<Forest>, mut meshes: ResMut<Assets<Mesh>>, mut com
         }
         if let Some(roots) = made.roots {
             slot.below.triangles = show(&slot.roots, roots);
+            if slot.below.triangles > 0 {
+                commands.entity(slot.xray).insert(Mesh3d(slot.roots.1.clone()));
+            } else {
+                commands.entity(slot.xray).remove::<Mesh3d>();
+            }
             slot.below.print = below;
         }
     }
@@ -314,8 +325,9 @@ fn pose(
     cut: Res<Cut>,
     palette: Res<Palette>,
     forest: Res<Forest>,
-    mut stems: Query<(&mut Transform, &mut Visibility), Without<MeshMaterial3d<crate::material::PlantMaterial>>>,
-    mut parts: Query<(&mut MeshMaterial3d<crate::material::PlantMaterial>, &mut Visibility)>,
+    mut stems: Query<(&mut Transform, &mut Visibility), (With<Children>, Without<MeshMaterial3d<PlantMaterial>>)>,
+    mut parts: Query<(&mut MeshMaterial3d<PlantMaterial>, &mut Visibility)>,
+    mut xrays: Query<(&mut MeshMaterial3d<XrayMaterial>, &mut Visibility), (Without<MeshMaterial3d<PlantMaterial>>, Without<Children>)>,
 ) {
     let Some(game) = game else { return };
     let now = game.world.env.tick as f32 + clock.fraction;
@@ -345,5 +357,11 @@ fn pose(
         paint(slot.wood.0, if plant.stage == stage::DEAD { &palette.deadwood } else { &palette.bark[species] }, None);
         let roots = if mine { &palette.own_roots } else { &palette.roots };
         paint(slot.roots.0, roots, Some(view.underground && !hidden && slot.below.print.is_some()));
+        if let Ok((mut old, mut shown)) = xrays.get_mut(slot.xray) {
+            let look = if mine { &palette.own_xray } else if hidden { &palette.dug_xray } else { &palette.xray };
+            if old.0 != *look { old.0 = look.clone() }
+            let show = cut.open && slot.below.print.is_some() && plant.is_alive() && (mine || cut.is_flashing());
+            shown.set_if_neq(if show { Visibility::Inherited } else { Visibility::Hidden });
+        }
     }
 }

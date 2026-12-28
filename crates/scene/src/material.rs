@@ -17,6 +17,7 @@ const GROUND: &str = "embedded://scene/shaders/ground.wesl";
 const SOIL: &str = "embedded://scene/shaders/soil.wesl";
 const SKY: &str = "embedded://scene/shaders/sky.wesl";
 const GLOW: &str = "embedded://scene/shaders/glow.wesl";
+const XRAY: &str = "embedded://scene/shaders/xray.wesl";
 const RAIN: &str = "embedded://scene/shaders/rain.wesl";
 
 /// Sways in the wind and is lit softly from the sky.
@@ -80,10 +81,15 @@ pub struct SoilMaterial {
     /// Half the height of that patch.
     #[uniform(110)]
     pub shown_tall: Vec4,
+    /// For the layers in front, which let the ones behind them show.
+    pub see_through: bool,
 }
 
 impl Material for SoilMaterial {
     fn fragment_shader() -> ShaderRef { SOIL.into() }
+    fn alpha_mode(&self) -> AlphaMode { if self.see_through { AlphaMode::Blend } else { AlphaMode::Opaque } }
+    /// Drawn before everything else that is see-through, so that markers and X-rays lie on top.
+    fn depth_bias(&self) -> f32 { -10_000.0 }
     fn enable_prepass() -> bool { false }
     fn enable_shadows() -> bool { false }
 }
@@ -136,6 +142,27 @@ impl Material for GlowMaterial {
     }
 }
 
+/// Roots seen through the soil.
+#[derive(Asset, AsBindGroup, TypePath, Clone)]
+pub struct XrayMaterial {
+    #[storage(100, read_only, buffer)]
+    pub shared: Buffer,
+    /// The colour, and how strong it is.
+    #[uniform(101)]
+    pub colour: Vec4,
+    /// The least radius they are drawn with, as a share of their distance, 1 to flash, and 1 to show on both sides of the cut.
+    #[uniform(102)]
+    pub traits: Vec4,
+}
+
+impl Material for XrayMaterial {
+    fn vertex_shader() -> ShaderRef { XRAY.into() }
+    fn fragment_shader() -> ShaderRef { XRAY.into() }
+    fn alpha_mode(&self) -> AlphaMode { AlphaMode::Add }
+    fn enable_prepass() -> bool { false }
+    fn enable_shadows() -> bool { false }
+}
+
 #[derive(Asset, AsBindGroup, TypePath, Clone)]
 pub struct RainMaterial {
     #[storage(100, read_only, buffer)]
@@ -167,6 +194,10 @@ pub struct Palette {
     pub roots: Handle<PlantMaterial>,
     /// Roots of the player's plant.
     pub own_roots: Handle<PlantMaterial>,
+    /// The player's own hidden roots, everyone else's, and those of plants on ground that was dug away.
+    pub own_xray: Handle<XrayMaterial>,
+    pub xray: Handle<XrayMaterial>,
+    pub dug_xray: Handle<XrayMaterial>,
     pub cover: Handle<PlantMaterial>,
     pub ground: Handle<GroundMaterial>,
     pub ground_colours: Handle<Image>,
@@ -182,6 +213,7 @@ impl Plugin for SurfacePlugin {
         load_shader_library!(app, "shaders/soil.wesl");
         load_shader_library!(app, "shaders/sky.wesl");
         load_shader_library!(app, "shaders/glow.wesl");
+        load_shader_library!(app, "shaders/xray.wesl");
         load_shader_library!(app, "shaders/rain.wesl");
         app.add_plugins((
             MaterialPlugin::<PlantMaterial>::default(),
@@ -189,6 +221,7 @@ impl Plugin for SurfacePlugin {
             MaterialPlugin::<SoilMaterial>::default(),
             MaterialPlugin::<SkyMaterial>::default(),
             MaterialPlugin::<GlowMaterial>::default(),
+            MaterialPlugin::<XrayMaterial>::default(),
             MaterialPlugin::<RainMaterial>::default(),
         ))
         .add_systems(PreStartup, make_palette.after(crate::ambience::make_buffer));
@@ -200,6 +233,7 @@ fn make_palette(
     mut images: ResMut<Assets<Image>>,
     mut plants: ResMut<Assets<PlantMaterial>>,
     mut grounds: ResMut<Assets<GroundMaterial>>,
+    mut xrays: ResMut<Assets<XrayMaterial>>,
     mut commands: Commands,
 ) {
     let pictures = paint::paint();
@@ -257,5 +291,9 @@ fn make_palette(
             details: images.add(pictures.ground.detail),
         },
     });
-    commands.insert_resource(Palette { bark, leaves, deadwood, roots, own_roots, cover, ground, ground_colours });
+    let mut xray = |colour: Vec4, traits: Vec4| xrays.add(XrayMaterial { shared: shared.clone(), colour, traits });
+    let own_xray = xray(vec4(0.45, 1.0, 1.0, 0.9), vec4(0.0019, 0.0, 0.0, 0.0));
+    let rival = vec4(1.0, 0.30, 0.42, 0.75);
+    let (xray, dug_xray) = (xray(rival, vec4(0.0013, 1.0, 0.0, 0.0)), xray(rival, vec4(0.0013, 1.0, 1.0, 0.0)));
+    commands.insert_resource(Palette { bark, leaves, deadwood, roots, own_roots, own_xray, xray, dug_xray, cover, ground, ground_colours });
 }

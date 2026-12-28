@@ -1,4 +1,4 @@
-//! The face of the soil cut: real layers, bedrock and water from the world's grid, coloured by the chosen overlay.
+//! The soil cut, and see-through layers behind it: real layers, bedrock and water from the world's grid, coloured by the chosen overlay.
 
 import package::shaders::ambience::{ambience, fbm, hash2, noise2};
 import bevy_pbr::render::forward_io::VertexOutput;
@@ -83,6 +83,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let here = column(at.xz);
     // The wall's top follows the ground, so depth comes from the mesh and holds beyond the edge of the grid too.
     let depth = in.uv.y;
+    // 0 for the layer at the cut. The ones behind it are plainer, because their detail would only blur the front.
+    let layer = in.uv_b.x;
+    let front = layer < 0.5;
+    let last = layer > in.uv_b.y - 0.5;
     let face = vec2(in.uv.x, at.y);
     let table = here.y;
     let ragged = (fbm(face * 1.3, 4) - 0.47);
@@ -96,7 +100,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var loam = mix(vec3(0.050, 0.031, 0.017), vec3(0.185, 0.110, 0.055), smoothstep(0.18, 0.62, wavy));
     loam = mix(loam, vec3(0.30, 0.195, 0.105), smoothstep(1.2, 3.2, wavy));
-    let stone = pebbles(face * 5.0, 0.16 + 0.10 * smoothstep(0.6, 3.0, depth)) + pebbles(face * 13.0 + 40.0, 0.20) * 0.8;
+    var stone = 0.0;
+    if front { stone = pebbles(face * 5.0, 0.16 + 0.10 * smoothstep(0.6, 3.0, depth)) + pebbles(face * 13.0 + 40.0, 0.20) * 0.8; }
     loam = mix(loam * (0.70 + 0.6 * grain), vec3(0.36, 0.32, 0.27) * stone, step(0.01, stone) * smoothstep(0.1, 0.3, depth));
 
     let band = fbm(vec2(face.x * 0.7, (face.y + ragged * 0.4) * 9.0), 3);
@@ -112,7 +117,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Clay is smooth, red and cracked. Gravel is mostly stones.
     let crack = smoothstep(0.05, 0.0, abs(fbm(face * 3.2, 3) - 0.46)) * 0.5;
     let clay = mix(vec3(0.27, 0.105, 0.052), vec3(0.37, 0.165, 0.085), fbm(face * 1.6, 3)) * (1.0 - crack) * (0.92 + 0.12 * speck);
-    let shingle = pebbles(face * 7.0 + 11.0, 0.95) + pebbles(face * 16.0 + 5.0, 0.9) * 0.6;
+    var shingle = 0.4;
+    if front { shingle = pebbles(face * 7.0 + 11.0, 0.95) + pebbles(face * 16.0 + 5.0, 0.9) * 0.6; }
     let gravel = mix(vec3(0.11, 0.090, 0.070), vec3(0.40, 0.38, 0.34), clamp(shingle, 0.0, 1.0));
     colour = mix(colour, clay, smoothstep(0.25 + ragged * 0.5, 0.75 + ragged * 0.5, lump.x));
     colour = mix(colour, gravel, smoothstep(0.25 + ragged * 0.5, 0.75 + ragged * 0.5, lump.y));
@@ -162,5 +168,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // A dark lip just under the turf.
     colour *= 0.62 + 0.38 * smoothstep(0.0, 0.10, depth);
-    return vec4(colour * mix(1.25, 0.95, ambience.moment.w), 1.0);
+    // Layers further back are dimmer, and stones, minerals and waterlines cover more than plain soil does.
+    colour *= 1.0 - 0.21 * layer;
+    let firm = max(max(step(0.01, stone) * f32(front), stained.a), line);
+    let alpha = select(mix(select(0.36, 0.44, front), select(0.66, 0.78, front), firm), 1.0, last);
+    return vec4(colour * mix(1.25, 0.95, ambience.moment.w), alpha);
 }

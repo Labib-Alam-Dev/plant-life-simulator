@@ -14,7 +14,8 @@ struct Ambience {
     shine: vec4<f32>,
     /// Base of the player's plant, and the radius kept clear of grass around it.
     clearing: vec4<f32>,
-    /// The soil cut: its normal along x and z, its distance, and 1 while it is open.
+    /// The soil cut: its normal along x and z, its distance, and 0 while it is closed, or else 1 plus the seconds since the
+    /// other plants' roots last began to flash.
     cut: vec4<f32>,
     /// Where the camera is, and 1 in the underground view.
     eye: vec4<f32>,
