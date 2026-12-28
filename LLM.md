@@ -75,3 +75,4 @@ After any change to `sim/` or species traits, run `evolve` and then `contest`.
   and its seeds drift further, because copying mature pines won too rarely.
 - 2026-12-28: Replayed the contest with the new pine, on the same 16 worlds as before: copying won 92% of 48 games (oak
   16 of 16, pine 12 of 16, birch 16 of 16) and other patterns won 2% of 144. Shorter, finer pine needles.
+- 2026-12-28: The Linux setup script tries the Blood install up to 5 times, after a CI run got a 403 from GitHub.
