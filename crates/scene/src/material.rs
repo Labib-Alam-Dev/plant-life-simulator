@@ -29,6 +29,7 @@ pub struct Plantlike {
     #[sampler(102)]
     pub detail: Handle<Image>,
     /// How deep the bark is, 1 for leaves, 1 for undergrowth, and how much of its own light it gives off.
+    /// Leaves that turn in autumn have 2 (oak) or 3 (birch) as their second, and 4 more on scenery.
     /// For roots the third is minus the least radius they are drawn with, as a share of their distance.
     #[uniform(103)]
     pub traits: Vec4,
@@ -190,6 +191,8 @@ pub struct Palette {
     /// One for each species.
     pub bark: Vec<Handle<PlantMaterial>>,
     pub leaves: Vec<Handle<PlantMaterial>>,
+    /// The same for trees that are only scenery, which shed their leaves in the shader.
+    pub scenery: Vec<Handle<PlantMaterial>>,
     pub deadwood: Handle<PlantMaterial>,
     pub roots: Handle<PlantMaterial>,
     /// Roots of the player's plant.
@@ -276,10 +279,13 @@ fn make_palette(
         },
         extension: Plantlike { shared: shared.clone(), detail: sheet, traits },
     };
-    let leaves = pictures.leaves.into_iter().enumerate().map(|(species, sheet)| {
+    let (leaves, scenery) = pictures.leaves.into_iter().enumerate().map(|(species, sheet)| {
         // Needles let less light through than broad leaves.
-        plants.add(leafy(images.add(sheet), if species == PINE { 0.14 } else { 0.34 }, vec4(0.0, 1.0, 0.0, 0.0)))
-    }).collect();
+        let (sheet, transmission) = (images.add(sheet), if species == PINE { 0.14 } else { 0.34 });
+        let turns = if species == PINE { 1.0 } else if species == OAK { 2.0 } else { 3.0 };
+        let mut make = |turns| plants.add(leafy(sheet.clone(), transmission, vec4(0.0, turns, 0.0, 0.0)));
+        (make(turns), if species == PINE { make(1.0) } else { make(turns + 4.0) })
+    }).unzip();
     let cover = plants.add(leafy(images.add(pictures.cover), 0.35, vec4(0.0, 1.0, 1.0, 0.0)));
 
     let ground_colours = images.add(pictures.ground.colour);
@@ -295,5 +301,5 @@ fn make_palette(
     let own_xray = xray(vec4(0.45, 1.0, 1.0, 0.9), vec4(0.0019, 0.0, 0.0, 0.0));
     let rival = vec4(1.0, 0.30, 0.42, 0.75);
     let (xray, dug_xray) = (xray(rival, vec4(0.0013, 1.0, 0.0, 0.0)), xray(rival, vec4(0.0013, 1.0, 1.0, 0.0)));
-    commands.insert_resource(Palette { bark, leaves, deadwood, roots, own_roots, own_xray, xray, dug_xray, cover, ground, ground_colours });
+    commands.insert_resource(Palette { bark, leaves, scenery, deadwood, roots, own_roots, own_xray, xray, dug_xray, cover, ground, ground_colours });
 }

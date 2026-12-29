@@ -125,7 +125,8 @@ fn values_stay_sane() {
 
 #[test]
 fn every_habitat_grows_its_own_trees() {
-    let world = forest(12, Size::SMALL);
+    // A small world can lack the room for every species to last.
+    let world = forest(12, Size::FULL);
     for (kind, info) in species().iter().enumerate() {
         let adults = world.plants.iter().filter(|p| p.species == kind as u32 && p.stage == stage::ADULT).count();
         assert!(adults >= 2, "{} has {adults} mature trees", info.name);

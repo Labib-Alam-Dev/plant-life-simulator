@@ -31,13 +31,15 @@ impl FromWorld for Stage {
 }
 
 impl Stage {
-    /// Low sun over a small clearing.
+    /// Low sun over a small clearing, in early summer.
     fn menu(land_id: u32) -> Self {
         let sim = Sim::new(4, Size::SMALL);
         let mut env = sim.env;
         let sun = vec3(0.78, 0.17, 0.42).normalize();
         (env.sun_x, env.sun_y, env.sun_z) = (sun.x, sun.y, sun.z);
         (env.wind_x, env.wind_z, env.wind) = (0.8, 0.6, 4.0);
+        (env.season, env.dormant, env.temperature, env.cloud) = (0.9, 0.0, 16.0, 0.15);
+        (env.rain, env.snow, env.fog, env.thunder, env.hail) = (0.0, 0.0, 0.0, 0.0, 0.0);
         Self { env, land: Arc::new(Land::new(&sim)), revision: 0, land_id, player_at: None, menu: true, fresh: true }
     }
 }

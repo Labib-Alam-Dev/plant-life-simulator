@@ -1,4 +1,5 @@
-//! Small things in the air: seeds on the wind, leaves in a storm, splinters from a broken branch, and rain.
+//! Small things in the air: seeds on the wind, leaves in autumn and in storms, splinters from a broken branch, rain and
+//! snow. And lightning.
 
 use std::f32::consts::TAU;
 
@@ -33,6 +34,8 @@ struct Bit {
     /// Seconds left once it lies still.
     rest: f32,
     size: f32,
+    /// How many times larger than life it may be drawn from afar.
+    most: f32,
     phase: f32,
 }
 
@@ -45,17 +48,22 @@ struct Bits {
     leaf: Vec<Handle<Mesh>>,
     seed: Vec<Handle<Mesh>>,
     splinter: Handle<Mesh>,
+    glare: Handle<StandardMaterial>,
 }
+
+/// A bolt of lightning, and the seconds left of it.
+#[derive(Component)]
+struct Bolt(f32);
 
 pub struct DriftPlugin;
 
 impl Plugin for DriftPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, prepare).add_systems(Update, (release, blow, show_rain).chain().in_set(crate::Draw::World));
+        app.add_systems(Startup, prepare).add_systems(Update, (thunder, release, blow, show_rain, fade).chain().in_set(crate::Draw::World));
     }
 }
 
-fn prepare(shared: Res<SharedBuffer>, mut meshes: ResMut<Assets<Mesh>>, mut rains: ResMut<Assets<RainMaterial>>, mut commands: Commands) {
+fn prepare(shared: Res<SharedBuffer>, mut meshes: ResMut<Assets<Mesh>>, mut rains: ResMut<Assets<RainMaterial>>, mut standard: ResMut<Assets<StandardMaterial>>, mut commands: Commands) {
     let white = vec4(0.95, 0.95, 0.90, 1.0);
     let card = |wide: f32, long: f32, tile: Vec2, colour: Vec4| {
         let mut out = Surface::default();
@@ -84,7 +92,13 @@ fn prepare(shared: Res<SharedBuffer>, mut meshes: ResMut<Assets<Mesh>>, mut rain
     let seed = vec![meshes.add(acorn.mesh()), meshes.add(winged(0.020).mesh()), meshes.add(winged(0.015).mesh())];
     let mut chip = Surface::default();
     bead(&mut chip, Vec3::ZERO, Vec3::Z, vec2(0.006, 0.030), 4, vec3(0.80, 0.62, 0.40), [0.0; 2]);
-    commands.insert_resource(Bits { leaf, seed, splinter: meshes.add(chip.mesh()) });
+    commands.insert_resource(Bits { leaf, seed, splinter: meshes.add(chip.mesh()), glare: standard.add(StandardMaterial {
+        base_color: Color::linear_rgb(14.0, 16.0, 22.0),
+        unlit: true,
+        fog_enabled: false,
+        cull_mode: None,
+        ..default()
+    }) });
 
     let mut dice = Dice::new(9);
     let mut streaks = Surface::default();
@@ -106,7 +120,18 @@ fn prepare(shared: Res<SharedBuffer>, mut meshes: ResMut<Assets<Mesh>>, mut rain
 }
 
 fn show_rain(ambience: Res<Ambience>, mut rain: Single<&mut Visibility, With<Rain>>) {
-    rain.set_if_neq(if ambience.rain() > 0.02 { Visibility::Inherited } else { Visibility::Hidden });
+    rain.set_if_neq(if ambience.falling() > 0.02 { Visibility::Inherited } else { Visibility::Hidden });
+}
+
+fn thunder(mut happened: MessageReader<Happened>, time: Res<Time>, mut ambience: ResMut<Ambience>, bits: Res<Bits>, mut wait: Local<f32>, mut commands: Commands) {
+    *wait -= time.delta_secs();
+    for Happened(e) in happened.read() {
+        if e.kind == event::LIGHTNING && *wait <= 0.0 {
+            *wait = 1.5;
+            ambience.flash(1.0);
+            strike(vec3(e.x, e.y, e.z), &bits, &mut Dice::new(e.x.to_bits() ^ e.z.to_bits()), &mut commands);
+        }
+    }
 }
 
 /// Puts new bits in the air when something happens, and in strong wind.
@@ -137,8 +162,9 @@ fn release(
         room -= 1;
         let any = |dice: &mut Dice| vec3(dice.range(-1.0, 1.0), dice.range(-1.0, 1.0), dice.range(-1.0, 1.0));
         let size = dice.range(0.8, 1.2);
+        let most = if bits.leaf.contains(mesh) { 2.2 } else { 7.0 };
         commands.spawn((
-            Bit { speed: any(dice) * push, spin: any(dice) * 5.0, fall, catch, rest: 4.0, size, phase: dice.range(0.0, TAU) },
+            Bit { speed: any(dice) * push, spin: any(dice) * 5.0, fall, catch, rest: 4.0, size, most, phase: dice.range(0.0, TAU) },
             Mesh3d(mesh.clone()),
             MeshMaterial3d(palette.leaves[species].clone()),
             Transform::from_translation(at).with_rotation(Quat::from_rotation_y(dice.range(0.0, TAU))).with_scale(Vec3::splat(size)),
@@ -167,11 +193,14 @@ fn release(
         }
     }
 
-    // Storms tear leaves off.
+    // Storms and hail tear leaves off, and in autumn they fall by themselves.
     let wind = ambience.wind().length();
-    if wind < 8.5 || clock.paused { return }
-    *owed += (wind - 8.0) * 3.0 * time.delta_secs();
-    let grown = |p: &&world::Plant| p.stage == stage::ADULT && vec3(p.x, p.y, p.z).distance(eye) < SEEN * 0.8;
+    let (bare, turned) = (ambience.bare(), ambience.turned());
+    let autumn = if turned > 0.3 && bare < 0.97 { 0.6 + 4.0 * bare * (1.0 - bare) } else { 0.0 };
+    let rate = (wind - 8.0).max(0.0) * 3.0 + autumn * 14.0 + ambience.now.fall.y * 12.0;
+    if rate <= 0.0 || clock.paused { return }
+    *owed += rate * time.delta_secs();
+    let grown = |p: &&world::Plant| matches!(p.stage, stage::SAPLING | stage::ADULT) && p.leaf_area > 1.5 && (wind > 8.5 || p.species as usize != PINE) && vec3(p.x, p.y, p.z).distance(eye) < SEEN * 0.8;
     let near: Vec<_> = game.world.plants.iter().filter(grown).collect();
     if near.is_empty() { *owed = 0.0 }
     while *owed >= 1.0 {
@@ -183,6 +212,51 @@ fn release(
     }
 }
 
+/// A jagged bolt from the clouds down to a point, with a few side branches.
+fn strike(to: Vec3, bits: &Bits, dice: &mut Dice, commands: &mut Commands) {
+    let mut out = Surface::default();
+    let mut path = |from: Vec3, to: Vec3, steps: usize, wide: f32, dice: &mut Dice| {
+        let mut points = Vec::new();
+        for k in 0..=steps {
+            let t = k as f32 / steps as f32;
+            let jag = from.distance(to) * 0.032 * if k == 0 || k == steps { 0.0 } else { 1.0 };
+            points.push(from.lerp(to, t) + vec3(dice.range(-jag, jag), dice.range(-jag, jag) * 0.3, dice.range(-jag, jag)));
+        }
+        // Two crossed ribbons, so that it shows from every side.
+        for side in [Vec3::X, Vec3::Z] {
+            for (k, pair) in points.windows(2).enumerate() {
+                let thin = |k: usize| side * wide * (1.0 - 0.6 * k as f32 / steps as f32);
+                let four = [pair[0] - thin(k), pair[0] + thin(k), pair[1] - thin(k + 1), pair[1] + thin(k + 1)]
+                    .map(|at| out.push(at, Vec3::Y, [0.0; 2], [0.0; 2], Vec4::ONE));
+                out.quad(four);
+            }
+        }
+        points
+    };
+    let from = vec3(dice.range(-9.0, 9.0), 55.0, dice.range(-9.0, 9.0));
+    let main = path(from, Vec3::ZERO, 34, 0.10, dice);
+    for k in [8, 14, 20] {
+        let start = main[k];
+        let end = start + vec3(dice.range(-9.0, 9.0), -dice.range(6.0, 13.0), dice.range(-9.0, 9.0));
+        path(start, end, 8, 0.045, dice);
+    }
+    commands.queue({
+        let glare = bits.glare.clone();
+        move |world: &mut World| {
+            let mesh = world.resource_mut::<Assets<Mesh>>().add(out.mesh());
+            world.spawn((Bolt(0.45), Mesh3d(mesh), MeshMaterial3d(glare), Transform::from_translation(to), NoFrustumCulling, NotShadowCaster));
+        }
+    });
+}
+
+fn fade(time: Res<Time>, mut bolts: Query<(Entity, &mut Bolt)>, mut commands: Commands) {
+    for (entity, mut bolt) in &mut bolts {
+        // Slow frames must not swallow it.
+        bolt.0 -= time.delta_secs().min(0.04);
+        if bolt.0 <= 0.0 { commands.entity(entity).despawn() }
+    }
+}
+
 fn blow(
     time: Res<Time>, stage: Res<Stage>, ambience: Res<Ambience>, mut bits: Query<(Entity, &mut Bit, &mut Transform), Without<SceneCamera>>,
     camera: Single<&Transform, With<SceneCamera>>, mut commands: Commands,
@@ -191,8 +265,8 @@ fn blow(
     let t = time.elapsed_secs();
     let land: &Land = &stage.land;
     for (entity, mut bit, mut place) in &mut bits {
-        // Seeds are tiny, so from afar they are drawn larger than life.
-        let size = bit.size * (place.translation.distance(camera.translation) * 0.45).clamp(1.0, 7.0);
+        // Small things are drawn larger than life from afar.
+        let size = bit.size * (place.translation.distance(camera.translation) * 0.45).clamp(1.0, bit.most);
         place.scale = Vec3::splat(size);
         let ground = land.ground(place.translation.x, place.translation.z) + 0.01;
         if place.translation.y <= ground {

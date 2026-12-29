@@ -23,6 +23,8 @@ The owner's rules for the design, from 2026-12-28:
   The soil is see-through, with 2 to 4 more layers visible behind the cut. The player's roots show as an X-ray wherever
   soil hides them, and everyone else's roots around flash the same way every 5 seconds. Bare roots look like themselves.
 - A day lasts 5 minutes at normal speed. The fastest speed is 50x.
+- There is a complete weather system and a season cycle. A year is 40 days, 10 to a season, starting in spring. Oak and
+  birch drop their leaves in autumn and live on saved sunlight until spring. Pine keeps its needles.
 - An Auto switch in the top bar plays the best known moves for the player's kind of tree.
 - Sunlight, carbon dioxide, water, nitrogen, phosphorus and potassium are the currency.
 - Minerals and springs lie in patches, at the depth where the habitat's own trees root. Pointing at one highlights it
@@ -68,6 +70,7 @@ later, and `git init` needs `--object-format=sha256` before fetching from it.
 - `powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1` makes a folder to double-click or share
 - `cargo test` runs every Rust test, and `cd sim && blood check && blood test` the Blood ones
 - `cargo run --release -p world --example watch` prints how a forest develops
+- `cargo run --release -p world --example year` prints a year of weather, day by day
 - `cargo run --release -p world --example contest` checks that copying mature trees wins and other patterns lose
 - `cargo run --release -p world --example pace` measures the days, and real time, to a first leaf, maturity and a win
 - `cargo run --release -p world --example takeover` checks how often auto mode wins, from the seed and partway through
@@ -142,3 +145,18 @@ After any change to `sim/` or species traits, run `evolve` and then `contest`.
   plant: that took birch from 33 to 40 wins of 40, and changed nothing for oak and pine. On 20 other small worlds each, over
   150 days, auto from the seed won 16 (oak), 18 (pine) and 18 (birch). Taking over a randomly grown plant after 1, 10 or
   20 days, it won 144 of 180. The oaks that didn't win were still alive.
+- 2026-12-28: On the owner's request for a new video, `film` plays in auto mode: it presses the Auto switch on camera, with a
+  ring around it, and the same player as in the game makes every move. The birch of world 6 wins on day 67.
+- 2026-12-29: On the owner's request, a complete weather system and season cycle (`sim/weather.blood`). The weather is worked
+  out from the seed and the hour alone, so the forecast is exact. A year is 40 days. Cold slows everything, dormant trees
+  hardly use anything, snow covers and later waters the ground, hail and late frost tear leaves, snow breaks branches and
+  lightning kills or scars tall trees. Oak and birch save sunlight from midsummer (`World::winter_store` says how much).
+  The top of the screen shows the season, the temperature and three days ahead. Thunder and hail have sounds. Forests now
+  grow for 2 or 3 whole years, so a game starts in spring, and saves from before (PLANTS06) don't load. The genes were
+  evolved again. On 16 new small worlds, copying won 85% of 48 games (oak 14, pine 13, birch 14 of 16) and growing like
+  another species or at random 20% of 144 (12 of the 96 like another species). Middling growth wins as often as copying for oak (15 of 16) and nearly so for
+  pine (12), but only once for birch. From the seed, auto mode won 10 (oak), 11 (pine) and 10 (birch) of 12. A win now
+  takes 90 to 130 days, because new saplings mostly come up in spring. Some small worlds lose their oaks or birches; all 12
+  full-size worlds tried had at least 3 mature trees of each kind.
+- Drawing in a cloud container can crash with SIGILL from a shader cache made on another processor. Set
+  `MESA_SHADER_CACHE_DISABLE=true`.

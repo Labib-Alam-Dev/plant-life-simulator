@@ -7,7 +7,7 @@ use bevy::{
     ui_widgets::TextInput,
 };
 use session::{Command, Loading, Screen};
-use world::{FOREST_AGE, FOREST_AGE_MAX, GOAL, species};
+use world::{FOREST_AGE, FOREST_AGE_MAX, GOAL, YEAR, species};
 
 use crate::{
     actions::{Acting, Action},
@@ -165,7 +165,7 @@ fn growing_screen(mut commands: Commands) {
     screen(&mut commands, Screen::Growing, |menu| {
         menu.spawn(panel(Node { width: px(560), padding: UiRect::all(px(24)), ..column(12.0) })).with_children(|panel| {
             panel.spawn(bold("The forest is growing", 26.0, TEXT));
-            panel.spawn(text(format!("Wild trees live and die here for at least {FOREST_AGE} days before your seed lands."), 15.0, MUTED));
+            panel.spawn(text(format!("Wild trees live and die here for {} years before your seed lands.", FOREST_AGE / YEAR), 15.0, MUTED));
             panel.spawn((
                 Node { width: percent(100), height: px(12), border_radius: BorderRadius::MAX, ..default() },
                 BackgroundColor(RAIL),
@@ -219,6 +219,7 @@ pub fn how_to_page(parent: &mut ChildSpawnerCommands) {
                     ("Learn from old trees", "Each kind of tree has a way of growing that suits its soil. The mature trees around you already do it. Fly to one of your kind, look at it underground, and read how it differs from you."),
                     ("Then grow like it", "First your seed needs roots that find water and minerals. Then you can upgrade its shoot to open the first leaf. Click a node, choose Extend or Split, and click the glowing points that it should grow to. Upgrade a node to split it further. Shape your roots like theirs."),
                     ("Earn and spend", "Leaves catch sunlight and carbon dioxide. Roots bring in water, nitrogen, phosphorus and potassium. Every move costs some of them. Now and then a node grows by itself, but far too seldom to live on."),
+                    ("Mind the seasons", "A year has four seasons of ten days. Oak and birch drop their leaves in autumn, sleep through the winter and open new leaves in spring, all on sunlight they have saved. Pine keeps its needles. Watch the forecast for storms, frost and dry spells."),
                     ("Find the patches", "Minerals lie in coloured patches and water in springs. Rest the mouse on one underground to see how much it holds. Your own hidden roots show in blue, and your rivals' roots flash in pink every 5 seconds."),
                 ] {
                     left.spawn((column(1.0), Pickable::IGNORE)).with_children(|one| {

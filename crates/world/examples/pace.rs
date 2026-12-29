@@ -3,7 +3,7 @@
 
 use world::{trial::*, *};
 
-const DAYS: u32 = 150;
+const DAYS: u32 = 160;
 /// Minutes that a day lasts at normal speed.
 const MINUTES: f32 = 5.0;
 

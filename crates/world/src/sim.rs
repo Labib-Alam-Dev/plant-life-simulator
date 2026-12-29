@@ -10,7 +10,7 @@ use crate::World;
 use crate::types::*;
 
 /// Must match `abi_version` in `sim/exports.blood`.
-const ABI_VERSION: u32 = 6;
+const ABI_VERSION: u32 = 7;
 
 type BuildFn = unsafe extern "C" fn(
     *mut Env, *mut f32, usize, *mut f32, usize, *mut f32, usize, *mut u8, usize, *mut u8, usize,
@@ -26,6 +26,7 @@ type SowFn = unsafe extern "C" fn(
     *const Env, *const Species, usize, *mut Plant, usize, *const f32, usize, u32, f32, f32, *const Genes,
 ) -> u32;
 type GroundFn = unsafe extern "C" fn(*const Env, *const f32, usize, f32, f32) -> f32;
+type WeatherFn = unsafe extern "C" fn(*mut Env);
 type LightFn = unsafe extern "C" fn(*const Env, *const Node, usize, *mut f32, usize, *mut f32, usize) -> bool;
 
 struct Sim {
@@ -34,6 +35,7 @@ struct Sim {
     sow: SowFn,
     ground: GroundFn,
     light: LightFn,
+    weather: WeatherFn,
     trap_message: unsafe extern "C" fn() -> *const c_char,
     // Keeps the function pointers above valid.
     _library: Library,
@@ -68,6 +70,7 @@ fn open() -> Result<Sim, String> {
             sow: *library.get(b"plantsim_sow").map_err(explain)?,
             ground: *library.get(b"plantsim_ground").map_err(explain)?,
             light: *library.get(b"plantsim_light").map_err(explain)?,
+            weather: *library.get(b"plantsim_weather").map_err(explain)?,
             trap_message: *library.get(b"blood_last_trap_msg").map_err(explain)?,
             _library: library,
         })
@@ -137,6 +140,11 @@ pub fn sow(w: &mut World, species: u32, x: f32, z: f32, genes: &Genes) -> u32 {
 
 pub fn ground(w: &World, x: f32, z: f32) -> f32 {
     unsafe { (sim().ground)(&w.env, w.height.as_ptr(), w.height.len(), x, z) }
+}
+
+/// Sets sun and weather to those of the hour `env.tick`.
+pub fn weather(env: &mut Env) {
+    unsafe { (sim().weather)(env) }
 }
 
 pub fn light(w: &mut World) {

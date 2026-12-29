@@ -1,7 +1,7 @@
 //! Every description the player reads that depends on what is happening. All of it is plain functions, with tests.
 
 use bevy::color::Color;
-use world::{Habitat, Refusal, cause, soil, stage};
+use world::{DAY, Env, Habitat, Refusal, SEASON, cause, soil, stage};
 
 use crate::{shape::Shape, style::{CARBON, NITROGEN, PHOSPHORUS, POTASSIUM, SUGAR, TEXT, WATER}};
 
@@ -152,6 +152,8 @@ pub fn limiting(met: [f32; 5]) -> Option<Need> {
     let (i, &lowest) = met.iter().enumerate().min_by(|a, b| a.1.total_cmp(b.1))?;
     (lowest < 0.85).then_some(NEEDS[i])
 }
+
+pub const ASLEEP: &str = "It sleeps through the cold, and lives on saved sunlight until its new leaves open.";
 
 pub fn limiting_text(need: Option<Need>) -> String {
     match need {
@@ -331,6 +333,8 @@ pub struct Vitals {
     /// Health lost in the last hour.
     pub loss: f32,
     pub sugar: f32,
+    /// A tree without its leaves, from autumn to spring.
+    pub asleep: bool,
     /// Still a seed with roots, living on what it was given.
     pub leafless: bool,
     pub met: [f32; 5],
@@ -354,6 +358,8 @@ pub fn danger(v: &Vitals) -> Option<Danger> {
         let time = if left >= 48 { format!("about {} days", left / 24) } else { count(left, "hour", "hours") };
         let (title, advice) = if dry {
             ("Your plant is drying out", "Its roots can't find enough water. Wet soil shows in the water view underground.")
+        } else if v.asleep {
+            ("Your plant is starving", "It has used up what it saved for the winter, and has too few leaves yet to feed it.")
         } else {
             let advice = match limiting(v.met) {
                 Some(Need::Light) => "Too little light reaches its leaves to feed it.",
@@ -392,14 +398,86 @@ pub fn wind(speed: f32) -> &'static str {
     }
 }
 
-pub fn sky(rain: f32, daylight: f32) -> &'static str {
-    match (rain, daylight) {
-        (r, _) if r > 0.75 => "Heavy rain",
-        (r, _) if r > 0.0 => "Rain",
-        (_, d) if d <= 0.0 => "Night",
-        (_, d) if d < 0.5 => "Low sun",
+pub fn sky(env: &Env) -> &'static str {
+    match env {
+        e if e.hail > 0.0 => "Hail",
+        e if e.thunder > 0.2 => "Thunder",
+        e if e.snow > 0.75 => "Heavy snow",
+        e if e.snow > 0.0 => "Snow",
+        e if e.rain > 0.75 => "Heavy rain",
+        e if e.rain > 0.0 => "Rain",
+        e if e.fog > 0.35 => "Fog",
+        e if e.daylight <= 0.0 => if e.cloud > 0.6 { "Cloudy night" } else { "Clear night" },
+        e if e.cloud > 0.75 => "Overcast",
+        e if e.cloud > 0.4 => "Cloudy",
+        e if e.temperature > 29.0 => "Hot sun",
+        e if e.daylight < 0.3 => "Low sun",
         _ => "Sunny",
     }
+}
+
+pub fn degrees(t: f32) -> String {
+    let t = t.round();
+    if t < 0.0 { format!("−{:.0}°", -t) } else { format!("{:.0}°", t.abs()) }
+}
+
+pub const SEASONS: [&str; 4] = ["Spring", "Summer", "Autumn", "Winter"];
+
+/// Which season it is, from 0 for spring.
+pub fn season(env: &Env) -> usize {
+    (env.season as usize).min(3)
+}
+
+pub fn season_day(env: &Env) -> String {
+    format!("{}, day {} of {SEASON}", SEASONS[season(env)], env.tick / DAY % SEASON + 1)
+}
+
+/// What a coming day will be like.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Outlook {
+    pub low: f32,
+    pub high: f32,
+    pub sky: &'static str,
+    /// Worth getting ready for.
+    pub rough: bool,
+}
+
+pub fn outlook(hours: &[Env]) -> Outlook {
+    let most = |f: fn(&Env) -> f32| hours.iter().map(f).fold(0.0, f32::max);
+    let sum = |f: fn(&Env) -> f32| hours.iter().map(f).sum::<f32>();
+    let (sky, rough) = match () {
+        _ if most(|e| e.hail) > 0.0 => ("Hail", true),
+        _ if most(|e| e.thunder) > 0.2 => ("Thunder", true),
+        _ if most(|e| e.wind) > 11.0 => ("Storm", true),
+        _ if sum(|e| e.snow) > 1.5 => ("Snow", false),
+        _ if sum(|e| e.rain) > 1.5 => ("Rain", false),
+        _ if hours.iter().all(|e| e.temperature < 1.0) => ("Frost", false),
+        _ if most(|e| e.temperature) > 30.0 => ("Hot", false),
+        _ if most(|e| e.fog) > 0.5 => ("Fog", false),
+        _ if sum(|e| e.cloud) > hours.len() as f32 * 0.55 => ("Cloudy", false),
+        _ => ("Sunny", false),
+    };
+    let ends = |t: f32, pick: fn(f32, f32) -> f32| hours.iter().map(|e| e.temperature).fold(t, pick);
+    Outlook { low: ends(f32::MAX, f32::min), high: ends(f32::MIN, f32::max), sky, rough }
+}
+
+/// What a new season asks of the player's plant.
+pub fn season_news(season: usize, evergreen: bool) -> &'static str {
+    match (season, evergreen) {
+        (0, true) => "Spring. The ground warms up, and growth speeds up again.",
+        (0, false) => "Spring. New leaves open on what your tree has saved.",
+        (1, _) => "Summer. Long days bring the most sunlight, and dry spells.",
+        (2, true) => "Autumn. The days grow shorter, and storms are more common.",
+        (2, false) => "Autumn. Your tree will drop its leaves. Save sunlight for the winter.",
+        (_, true) => "Winter. Your needles stay, but in the cold little grows.",
+        (_, false) => "Winter. Your tree sleeps, and lives on what it has saved.",
+    }
+}
+
+/// How the sunlight put by compares with what the winter takes.
+pub fn winter_line(store: f32, have: f32) -> String {
+    let (need, have) = (amount(0, store), amount(0, have));
+    format!("Winter store: {have} of about {need} sunlight")
 }
 
 pub fn death(why: u32) -> &'static str {
@@ -408,6 +486,7 @@ pub fn death(why: u32) -> &'static str {
         cause::THIRST => "It dried out. Its roots couldn't find enough water.",
         cause::WIND => "A storm blew it over. Its roots couldn't hold it.",
         cause::SEED_FAILED => "The seed never sprouted.",
+        cause::LIGHTNING => "Lightning killed it.",
         _ => "It was cut down.",
     }
 }
@@ -418,6 +497,7 @@ pub fn short_death(why: u32) -> &'static str {
         cause::HUNGER => "starved",
         cause::THIRST => "died of thirst",
         cause::WIND => "was blown over",
+        cause::LIGHTNING => "was killed by lightning",
         _ => "died",
     }
 }
@@ -484,13 +564,29 @@ mod tests {
 
     #[test]
     fn danger_names_the_reason_and_the_time_left() {
-        let fine = Vitals { leafless: false, health: 1.0, loss: 0.0, sugar: 5.0, met: [1.0; 5], height: 1.0, wind: 3.0, root_share: 5.0 };
+        let fine = Vitals { leafless: false, asleep: false, health: 1.0, loss: 0.0, sugar: 5.0, met: [1.0; 5], height: 1.0, wind: 3.0, root_share: 5.0 };
         assert_eq!(danger(&fine), None);
         let dry = danger(&Vitals { health: 0.4, loss: 0.01, met: [1.0, 0.0, 1.0, 1.0, 1.0], ..fine }).unwrap();
         assert!(dry.urgent && dry.title.contains("drying out") && dry.title.contains("40 hours"));
         let shaded = danger(&Vitals { health: 0.8, loss: 0.008, sugar: 0.0, met: [0.2, 1.0, 1.0, 1.0, 1.0], ..fine }).unwrap();
         assert!(!shaded.urgent && shaded.advice.contains("light"));
+        let winter = danger(&Vitals { health: 0.8, loss: 0.008, sugar: 0.0, asleep: true, ..fine }).unwrap();
+        assert!(winter.advice.contains("winter"));
         assert!(danger(&Vitals { wind: 12.0, height: 5.0, root_share: 2.0, ..fine }).unwrap().title.contains("Storm"));
+    }
+
+    #[test]
+    fn weather_reads_well() {
+        let sunny = Env { daylight: 1.0, temperature: 18.4, season: 1.25, tick: 12 * DAY + 5, ..Env::default() };
+        assert_eq!((sky(&sunny), degrees(sunny.temperature)), ("Sunny", "18°".to_string()));
+        assert_eq!((degrees(-3.6), degrees(-0.2)), ("−4°".to_string(), "0°".to_string()));
+        assert_eq!(season_day(&sunny), "Summer, day 3 of 10");
+        assert_eq!(sky(&Env { snow: 0.5, ..sunny }), "Snow");
+        let day = outlook(&[sunny, Env { rain: 0.9, temperature: 12.0, ..sunny }, Env { rain: 0.9, ..sunny }]);
+        assert_eq!((day.sky, day.low, day.high), ("Rain", 12.0, 18.4));
+        assert!(outlook(&[Env { wind: 15.0, ..sunny }]).rough);
+        assert!(season_news(2, false).contains("Save"));
+        assert_eq!(winter_line(40.0, 21.0), "Winter store: 210 of about 400 sunlight");
     }
 
     #[test]

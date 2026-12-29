@@ -48,6 +48,7 @@ fn spawn(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
             body.spawn((middle, Pickable::IGNORE)).with_children(|middle| {
                 let top = Node { align_items: AlignItems::Center, ..column(8.0) };
                 middle.spawn((top, Pickable::IGNORE)).with_children(|top| {
+                    season_strip(top);
                     danger_banner(top);
                     guide::spot(top);
                 });
@@ -82,13 +83,23 @@ fn top_bar(root: &mut ChildSpawnerCommands) {
                 time.spawn((
                     Node { width: px(14), height: px(14), border_radius: BorderRadius::MAX, ..default() },
                     BackgroundColor(SUGAR),
-                    LiveColor(|f| Color::srgb(0.55, 0.65, 0.90).mix(&SUGAR, f.daylight)),
+                    LiveColor(|f| Color::srgb(0.55, 0.65, 0.90).mix(&SUGAR, f.env.daylight)),
                     Pickable::IGNORE,
                 ));
                 time.spawn(live_bold(|f| format!("Day {}", f.day), HEAD, TEXT));
                 time.spawn((live_text(|f| format!("{:02}:00", f.hour), HEAD, MUTED), Node { min_width: px(42), ..default() }));
             });
-            left.spawn(live_text(|f| words::sky(f.rain, f.daylight).into(), BODY, TEXT));
+            left.spawn((row(6.0), Pickable::IGNORE)).with_children(|air| {
+                air.spawn((
+                    live_bold(|f| words::degrees(f.env.temperature), HEAD, TEXT),
+                    LiveColor(|f| match f.env.temperature {
+                        t if t < 1.0 => WATER,
+                        t if t > 29.0 => WARN,
+                        _ => TEXT,
+                    }),
+                ));
+                air.spawn(live_text(|f| words::sky(&f.env).into(), BODY, TEXT));
+            });
             left.spawn(row(6.0)).with_children(|wind| {
                 wind.spawn(row(2.0)).with_children(|bars| {
                     let steps: [fn(&Facts) -> Color; 4] = [|f| step(f, 2.5), |f| step(f, 4.5), |f| step(f, 7.5), |f| step(f, 11.0)];
@@ -100,8 +111,8 @@ fn top_bar(root: &mut ChildSpawnerCommands) {
                     }
                 });
                 wind.spawn((
-                    live_text(|f| words::wind(f.wind).into(), BODY, TEXT),
-                    LiveColor(|f| if f.wind >= 7.5 { WARN } else { TEXT }),
+                    live_text(|f| words::wind(f.env.wind).into(), BODY, TEXT),
+                    LiveColor(|f| if f.env.wind >= 7.5 { WARN } else { TEXT }),
                 ));
             });
         });
@@ -154,7 +165,7 @@ fn top_bar(root: &mut ChildSpawnerCommands) {
 }
 
 fn step(f: &Facts, from: f32) -> Color {
-    match f.wind {
+    match f.env.wind {
         w if w < from => RAIL,
         w if w >= 7.5 => WARN,
         _ => TEXT,
@@ -200,7 +211,7 @@ fn plant_panel(parent: &mut ChildSpawnerCommands) {
                 if seed.is_ready() { "Ready to grow up. Click the shoot and upgrade it to open the first leaf." }
                 else { "It lives on its own store. Extend the root to find what it needs to grow upwards:" }.into()
             } else {
-                words::limiting_text(f.limiting)
+                if f.asleep { words::ASLEEP.into() } else { words::limiting_text(f.limiting) }
             }, SMALL, TEXT),
             // Two lines always, so that the panels below don't jump.
             Node { min_height: px(30), ..default() },
@@ -244,6 +255,48 @@ fn change(net: f32) -> String {
     let net = net * 10.0;
     if net.abs() < 0.05 { return "steady".into() }
     format!("{}{:.1} an hour", if net > 0.0 { "+" } else { "−" }, net.abs())
+}
+
+/// The time of year, the weather of the next days, and what the winter will take.
+fn season_strip(parent: &mut ChildSpawnerCommands) {
+    let node = Node { padding: UiRect::axes(px(12), px(6)), align_items: AlignItems::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(8)), ..column(4.0) };
+    parent.spawn(panel(node)).with_children(|strip| {
+        strip.spawn((row(12.0), Pickable::IGNORE)).with_children(|line| {
+            line.spawn((row(8.0), bevy::picking::hover::Hovered::default(), Tip("A year has four seasons of 10 days. Oak and birch drop their leaves in autumn and grow new ones in spring from the sunlight they have saved."))).with_children(|year| {
+                year.spawn((live_bold(|f| words::season_day(&f.env), BODY, TEXT), Node { min_width: px(132), flex_shrink: 0.0, ..default() }));
+                let parts: [(Color, fn(&Facts) -> f32); 4] = [
+                    (LEAF, |f| f.env.season), (SUGAR, |f| f.env.season - 1.0), (PHOSPHORUS, |f| f.env.season - 2.0), (WATER, |f| f.env.season - 3.0),
+                ];
+                year.spawn((row(2.0), Pickable::IGNORE)).with_children(|bars| {
+                    for (color, fill) in parts { bar(bars, Node { width: px(24), ..default() }, 7.0, color, fill); }
+                });
+            });
+            let days: [(&str, fn(&Facts) -> String, fn(&Facts) -> Color); 3] = [
+                ("Tomorrow", |f| coming(f, 0), |f| rough(f, 0)),
+                ("In 2 days", |f| coming(f, 1), |f| rough(f, 1)),
+                ("In 3 days", |f| coming(f, 2), |f| rough(f, 2)),
+            ];
+            for (when, what, color) in days {
+                line.spawn((Node { min_width: px(106), flex_shrink: 0.0, ..column(0.0) }, Pickable::IGNORE)).with_children(|day| {
+                    day.spawn(text(when, 11.0, MUTED));
+                    day.spawn((live_text(what, SMALL, TEXT), LiveColor(color)));
+                });
+            }
+        });
+        strip.spawn((
+            live_text(|f| words::winter_line(f.winter_store, f.me.sugar), SMALL, LEAF),
+            LiveColor(|f| if f.me.sugar < f.winter_store { WARN } else { LEAF }),
+            ShowIf(|f| f.winter_store > 0.0),
+        ));
+    });
+}
+
+fn coming(f: &Facts, day: usize) -> String {
+    f.forecast.get(day).map(|d| format!("{} {} to {}", d.sky, words::degrees(d.low), words::degrees(d.high))).unwrap_or_default()
+}
+
+fn rough(f: &Facts, day: usize) -> Color {
+    if f.forecast.get(day).is_some_and(|d| d.rough) { WARN } else { TEXT }
 }
 
 fn danger_banner(parent: &mut ChildSpawnerCommands) {

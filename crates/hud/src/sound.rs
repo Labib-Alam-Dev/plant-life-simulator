@@ -9,8 +9,8 @@ use bevy::{
     prelude::*,
     ui_widgets::{SliderValue, ValueChange},
 };
-use session::{Game, Screen};
-use world::Outcome;
+use session::{Game, Happened, Screen};
+use world::{Outcome, event};
 
 use crate::{actions::{Acting, Action}, facts::Facts, pages::Pages, settings::Settings};
 
@@ -75,6 +75,7 @@ enum Ambience {
     Wind,
     Rain,
     Crickets,
+    Hail,
 }
 
 #[derive(Resource)]
@@ -83,6 +84,7 @@ struct Clips {
     click: Handle<Clip>,
     win: Handle<Clip>,
     lose: Handle<Clip>,
+    thunder: Vec<Handle<Clip>>,
 }
 
 pub struct SoundPlugin;
@@ -92,13 +94,13 @@ impl Plugin for SoundPlugin {
         app.add_audio_source::<Clip>()
             .add_observer(change_volume)
             .add_systems(Startup, make)
-            .add_systems(Update, (blend, birds, clicks.after(Acting), chime, follow_volume));
+            .add_systems(Update, (blend, birds, thunders, clicks.after(Acting), chime, follow_volume));
     }
 }
 
 fn make(mut clips: ResMut<Assets<Clip>>, mut commands: Commands) {
     let mut add = |samples: Vec<f32>, looped| clips.add(Clip { samples: samples.into(), looped });
-    for (kind, samples) in [(Ambience::Wind, wind()), (Ambience::Rain, rain()), (Ambience::Crickets, crickets())] {
+    for (kind, samples) in [(Ambience::Wind, wind()), (Ambience::Rain, rain()), (Ambience::Crickets, crickets()), (Ambience::Hail, hail())] {
         commands.spawn((kind, AudioPlayer(add(samples, true)), PlaybackSettings::LOOP.with_volume(Volume::SILENT)));
     }
     let clips = Clips {
@@ -106,6 +108,7 @@ fn make(mut clips: ResMut<Assets<Clip>>, mut commands: Commands) {
         click: add(click(), false),
         win: add(chimes(&[523.25, 659.25, 783.99, 1046.5], 0.16), false),
         lose: add(chimes(&[440.0, 349.23, 293.66], 0.38), false),
+        thunder: (0..3).map(|i| add(thunder(i), false)).collect(),
     };
     commands.insert_resource(clips);
 }
@@ -122,7 +125,7 @@ fn blend(
     pages: Res<Pages>,
     settings: Res<Settings>,
     mut sounds: Query<(&Ambience, &mut AudioSink)>,
-    mut levels: Local<[f32; 3]>,
+    mut levels: Local<[f32; 4]>,
 ) {
     let playing = facts.outcome.is_some();
     // Night falls every second at the highest speed, so changes have to be slow.
@@ -131,9 +134,10 @@ fn blend(
     for (kind, mut sink) in &mut sounds {
         let wanted = match kind {
             _ if !playing => if *kind == Ambience::Wind { 0.16 } else { 0.0 },
-            Ambience::Wind => (0.06 + facts.wind * 0.055).min(0.95),
-            Ambience::Rain => facts.rain * 0.5,
-            Ambience::Crickets => if facts.rain > 0.0 || facts.wind > 7.5 { 0.0 } else { (0.12 - facts.daylight).max(0.0) * 1.1 },
+            Ambience::Wind => (0.06 + facts.env.wind * 0.055).min(0.95),
+            Ambience::Rain => facts.env.rain * 0.5,
+            Ambience::Hail => facts.env.hail * 0.4,
+            Ambience::Crickets => if facts.env.rain > 0.0 || facts.env.wind > 7.5 || facts.env.temperature < 11.0 { 0.0 } else { (0.12 - facts.env.daylight).max(0.0) * 1.1 },
         };
         let level = &mut levels[*kind as usize];
         *level += (wanted * hush - *level) * ease;
@@ -164,10 +168,39 @@ fn birds(
     if *wait > 0.0 { return }
     *turn += 1;
     let mut noise = Noise(*turn);
-    *wait = 1.5 + 6.0 * noise.next().abs();
-    if facts.outcome.is_none() || pages.is_open() || facts.daylight < 0.25 || facts.rain > 0.0 || facts.wind > 7.5 { return }
+    let env = &facts.env;
+    // They sing most in spring, and hardly at all in the cold.
+    let quiet = match env.season { s if s < 1.2 => 1.0, s if s < 2.0 => 1.6, s if s < 3.0 => 2.5, _ => 5.0 };
+    *wait = (1.5 + 6.0 * noise.next().abs()) * quiet;
+    if facts.outcome.is_none() || pages.is_open() || env.daylight < 0.2 || env.rain + env.snow > 0.0 || env.wind > 7.5 || env.fog > 0.5 { return }
     let which = (noise.next().abs() * clips.birds.len() as f32) as usize % clips.birds.len();
     play(&mut commands, &sinks, &clips.birds[which], (0.05 + 0.10 * noise.next().abs()) * master(&settings));
+}
+
+/// A crack for lightning that strikes nearby, and rumbling far away while a thunderstorm lasts.
+fn thunders(
+    time: Res<Time<Real>>,
+    mut happened: MessageReader<Happened>,
+    facts: Res<Facts>,
+    pages: Res<Pages>,
+    settings: Res<Settings>,
+    clips: Res<Clips>,
+    sinks: Query<(), With<AudioSink>>,
+    mut wait: Local<f32>,
+    mut turn: Local<u32>,
+    mut commands: Commands,
+) {
+    *wait -= time.delta_secs();
+    let struck = happened.read().any(|Happened(e)| e.kind == event::LIGHTNING);
+    if facts.outcome.is_none() || pages.is_open() || *wait > 0.0 { return }
+    if struck {
+        *wait = 2.5;
+        play(&mut commands, &sinks, &clips.thunder[0], 0.7 * master(&settings));
+    } else if facts.env.thunder > 0.2 {
+        *turn += 1;
+        *wait = 5.0 + 6.0 * Noise(*turn).next().abs();
+        play(&mut commands, &sinks, &clips.thunder[1 + (*turn % 2) as usize], 0.45 * facts.env.thunder * master(&settings));
+    }
 }
 
 fn clicks(mut actions: MessageReader<Action>, settings: Res<Settings>, clips: Res<Clips>, sinks: Query<(), With<AudioSink>>, mut commands: Commands) {
@@ -267,6 +300,38 @@ fn rain() -> Vec<f32> {
     })
 }
 
+/// Hard little knocks on leaves and ground.
+fn hail() -> Vec<f32> {
+    let mut noise = Noise(57);
+    let (mut knock, mut pitch, mut turn) = (0.0, 900.0, 0.0f32);
+    seamless(5.0, |_| {
+        if noise.next() > 0.9955 {
+            knock = 0.3 + 0.6 * noise.next().abs();
+            pitch = 500.0 + 1300.0 * noise.next().abs();
+        }
+        knock *= 0.985;
+        turn = (turn + pitch / RATE as f32).fract();
+        (turn * TAU).sin() * knock * 0.6 + noise.next() * knock * 0.5
+    })
+}
+
+/// The first is a crack close by, the others roll far away.
+fn thunder(kind: u32) -> Vec<f32> {
+    let mut noise = Noise(301 + kind * 13);
+    let length = 4.5;
+    let (mut low, mut deep) = (0.0, 0.0);
+    (0..seconds(length)).map(|i| {
+        let t = i as f32 / RATE as f32;
+        let white = noise.next();
+        low += (white - low) * if kind == 0 { 0.10 } else { 0.035 };
+        deep += (low - deep) * 0.05;
+        let roll = 0.55 + 0.45 * (t * (3.1 + kind as f32 * 0.7) + 1.5 * (t * 1.3).sin()).sin();
+        let swell = if kind == 0 { (t * 60.0).min(1.0) } else { (t * 1.6).min(1.0) };
+        let crack = if kind == 0 { (white - low) * (-t * 9.0).exp() * 0.5 } else { 0.0 };
+        (deep * 7.0 * roll + low * if kind == 0 { 1.4 * (-t * 3.0).exp() } else { 0.0 } + crack) * swell * (-t * 0.8).exp() * ((length - t) * 2.0).min(1.0)
+    }).map(|s| s.clamp(-1.0, 1.0)).collect()
+}
+
 fn crickets() -> Vec<f32> {
     // Each one sings bursts of pulses. All of them fit a whole number of times into the loop.
     let singers = [(4300.0, 0.5, 0.0, 0.55), (4720.0, 0.8, 0.27, 0.35), (3980.0, 1.0, 0.61, 0.25)];
@@ -328,7 +393,7 @@ mod tests {
 
     #[test]
     fn every_sound_is_audible_and_never_clips() {
-        let mut all = vec![wind(), rain(), crickets(), click(), chimes(&[523.25, 659.25, 783.99, 1046.5], 0.16)];
+        let mut all = vec![hail(), thunder(0), thunder(1), thunder(2), wind(), rain(), crickets(), click(), chimes(&[523.25, 659.25, 783.99, 1046.5], 0.16)];
         all.extend((0..5).map(bird));
         for (i, clip) in all.iter().enumerate() {
             let peak = clip.iter().fold(0.0f32, |p, s| p.max(s.abs()));

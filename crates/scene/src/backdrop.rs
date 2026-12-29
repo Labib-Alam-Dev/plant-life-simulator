@@ -5,6 +5,7 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 use world::{NONE, Node, part};
 
+use crate::ambience::Ambience;
 use crate::material::Palette;
 use crate::paint::{OAK, PINE};
 use crate::stage::{Stage, land_changed};
@@ -17,11 +18,15 @@ const VARIANTS: u32 = 2;
 #[derive(Component)]
 pub struct Backdrop;
 
+/// Leaves of a scenery tree, and whether they fall in autumn.
+#[derive(Component)]
+struct Sheds(bool);
+
 pub struct BackdropPlugin;
 
 impl Plugin for BackdropPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, plant.run_if(land_changed).in_set(crate::Draw::World));
+        app.add_systems(Update, (plant.run_if(land_changed), shed).in_set(crate::Draw::World));
     }
 }
 
@@ -78,11 +83,19 @@ fn plant(
                 Visibility::Inherited,
                 children![
                     (Mesh3d(wood.clone()), MeshMaterial3d(palette.bark[species].clone())),
-                    (Mesh3d(leaves.clone()), MeshMaterial3d(palette.leaves[species].clone())),
+                    (Mesh3d(leaves.clone()), MeshMaterial3d(palette.scenery[species].clone()), Sheds(species != PINE)),
                 ],
             ));
         }
         z += step;
+    }
+}
+
+/// The shader thins the leaves out. Once the last are gone, their shadows go too.
+fn shed(ambience: Res<Ambience>, mut leaves: Query<(&Sheds, &mut Visibility)>) {
+    let bare = ambience.bare() > 0.94;
+    for (sheds, mut shown) in &mut leaves {
+        shown.set_if_neq(if sheds.0 && bare { Visibility::Hidden } else { Visibility::Inherited });
     }
 }
 

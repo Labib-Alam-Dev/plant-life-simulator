@@ -35,6 +35,24 @@ pub struct Env {
     pub harshness: f32,
     /// Goes up each time the node list is packed, which changes node indexes.
     pub packs: u32,
+    /// Time of year from 0 up to 4: whole numbers are the first days of spring, summer, autumn and winter.
+    pub season: f32,
+    /// Of the air and of the ground, in degrees Celsius.
+    pub temperature: f32,
+    pub ground_heat: f32,
+    /// 0 to 1.
+    pub cloud: f32,
+    pub fog: f32,
+    /// Falling snow, 0 to 1, in place of rain.
+    pub snow: f32,
+    /// Snow lying on the ground, 0 to 1, and how much of it melted in the last hour.
+    pub snow_cover: f32,
+    pub melt: f32,
+    /// Strength of a thunderstorm, 0 to 1, and 1 while hail falls.
+    pub thunder: f32,
+    pub hail: f32,
+    /// 0 while plants grow, 1 in the depth of their winter sleep.
+    pub dormant: f32,
 }
 
 /// Fixed traits of a species.
@@ -70,6 +88,10 @@ pub struct Species {
     pub seed_drift: f32,
     /// Leaf area at which the plant can flower.
     pub adult_leaf: f32,
+    /// 1 keeps its leaves in winter, 0 drops them in autumn.
+    pub evergreen: f32,
+    /// Degrees Celsius below which frost kills its leaves.
+    pub frost: f32,
 }
 
 /// A growth strategy. Every value is 0 to 1. The player's sliders and the evolved patterns are both this.
@@ -279,6 +301,8 @@ pub mod event {
     pub const FRUIT_SET: u32 = 7;
     /// The player's plant made a move by itself. Rust adds this one.
     pub const BY_ITSELF: u32 = 8;
+    /// `Event::plant` is the tree that was struck, or `NONE` when it hit the ground.
+    pub const LIGHTNING: u32 = 9;
 }
 
 /// Values of `Plant::cause`.
@@ -287,6 +311,7 @@ pub mod cause {
     pub const THIRST: u32 = 2;
     pub const WIND: u32 = 3;
     pub const SEED_FAILED: u32 = 4;
+    pub const LIGHTNING: u32 = 6;
 }
 
 impl Plant {

@@ -18,7 +18,7 @@ struct Start {
     roots: u32,
 }
 
-const STEPS: [Step; 8] = [
+const STEPS: [Step; 9] = [
     Step {
         title: "You are a seed",
         words: "Your seed has opened, and now it waits for you. Hold the right mouse button and drag to look around, and scroll to move closer. Then press Next.",
@@ -53,6 +53,11 @@ const STEPS: [Step; 8] = [
         title: "Upgrade, then split",
         words: "An upgrade gives a node one more fork, so that it can split. Upgraded roots also drink faster, and upgraded branches carry more leaves.",
         done: |f, _, _| f.picked.as_ref().is_some_and(|p| p.level > 0),
+    },
+    Step {
+        title: "Mind the seasons",
+        words: "The strip at the top shows the time of year and the weather of the next three days. Oak and birch drop their leaves in autumn, so save sunlight for the winter and for new leaves in spring. Pine keeps its needles.",
+        done: |_, _, _| false,
     },
     Step {
         title: "Raise a family",

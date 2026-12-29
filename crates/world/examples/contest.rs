@@ -3,7 +3,7 @@
 
 use world::{trial::*, *};
 
-const DAYS: u32 = 150;
+const DAYS: u32 = 160;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -38,10 +38,10 @@ fn main() {
             let wins = of.iter().filter(|t| t.won).count();
             let mut days: Vec<u32> = of.iter().filter(|t| t.won).map(|t| t.days).collect();
             days.sort();
-            let causes: Vec<usize> = (1..5).map(|c| of.iter().filter(|t| !t.won && t.cause == c).count()).collect();
+            let causes: Vec<usize> = [1, 2, 3, 4, 6].into_iter().map(|c| of.iter().filter(|t| !t.won && t.cause == c).count()).collect();
             let mean = of.iter().map(|t| t.established).sum::<u32>() as f32 / of.len() as f32;
             println!(
-                "  {way:10} won {wins:2}/{:2}  middle win day {:3}  saplings {mean:4.1}  died of hunger, thirst, storm, no sprout {causes:?}",
+                "  {way:10} won {wins:2}/{:2}  middle win day {:3}  saplings {mean:4.1}  died of hunger, thirst, storm, no sprout, lightning {causes:?}",
                 of.len(), days.get(days.len() / 2).copied().unwrap_or(0),
             );
             let tally = if w == k { &mut own } else if w <= kinds.len() { &mut other } else { continue };
