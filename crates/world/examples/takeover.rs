@@ -3,7 +3,7 @@
 
 use world::{trial::*, *};
 
-const DAYS: u32 = 150;
+const DAYS: u32 = 160;
 
 fn main() {
     let mut args = std::env::args().skip(1).map(|a| a.parse::<u32>().expect("numbers only"));

@@ -190,7 +190,7 @@ pub fn exchange(env: plantsim.Env, species: [plantsim.Species], mut plants: [pla
     // In the cold everything alive slows down, and a tree without leaves is all but asleep.
     // It wakes up as its leaves come out.
     for p in mut plants {
-        let asleep = std.num.max(env.dormant, 0.8 * bareness(env, p, species[p.species.to_u64()]))
+        let asleep = std.num.max(env.dormant, 0.95 * bareness(env, p, species[p.species.to_u64()]))
         p.upkeep *= pace * (1.0 - 0.88 * asleep * (1.0 - species[p.species.to_u64()].evergreen))
     }
 }
@@ -419,7 +419,7 @@ pub fn grow(mut env: plantsim.Env, species: [plantsim.Species], mut plants: [pla
                 if n.leaf > most {
                     n.leaf = std.num.max(n.leaf * 0.96 - 0.0005, most)
                     let back = (before - n.leaf) * 0.5
-                    plants[id].sugar += back * LEAF_COST * 0.7
+                    plants[id].sugar += back * LEAF_COST * 1.2
                     plants[id].nitrogen += back * species[s].need_n
                     plants[id].phosphorus += back * species[s].need_p
                     plants[id].potassium += back * species[s].need_k

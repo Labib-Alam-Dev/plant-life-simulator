@@ -153,6 +153,8 @@ pub fn limiting(met: [f32; 5]) -> Option<Need> {
     (lowest < 0.85).then_some(NEEDS[i])
 }
 
+pub const ASLEEP: &str = "It sleeps through the cold, and lives on saved sunlight until its new leaves open.";
+
 pub fn limiting_text(need: Option<Need>) -> String {
     match need {
         None => "All its needs are met.".into(),

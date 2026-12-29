@@ -211,7 +211,7 @@ fn plant_panel(parent: &mut ChildSpawnerCommands) {
                 if seed.is_ready() { "Ready to grow up. Click the shoot and upgrade it to open the first leaf." }
                 else { "It lives on its own store. Extend the root to find what it needs to grow upwards:" }.into()
             } else {
-                words::limiting_text(f.limiting)
+                if f.asleep { words::ASLEEP.into() } else { words::limiting_text(f.limiting) }
             }, SMALL, TEXT),
             // Two lines always, so that the panels below don't jump.
             Node { min_height: px(30), ..default() },

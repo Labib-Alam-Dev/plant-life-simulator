@@ -165,7 +165,7 @@ impl Bot {
 /// Whether wind could blow the plant over, by the rule in `sim/grow.blood`. The wind is far above any storm's, so that
 /// there is time to grow roots.
 fn could_topple(me: &crate::Plant) -> bool {
-    let push = 30.0 * 30.0 * me.leaf_area * me.height * 0.0006;
+    let push = 27.0 * 27.0 * me.leaf_area * me.height * 0.0005;
     let hold = me.root_length * (0.5 + me.root_spread.min(5.0) * 0.35 + me.root_depth.min(5.0) * 0.2);
     me.height > 1.5 && push > hold * 0.8
 }

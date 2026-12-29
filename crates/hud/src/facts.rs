@@ -27,6 +27,8 @@ pub struct Facts {
     pub forecast: Vec<Outlook>,
     /// Sunlight to put by for the winter, or 0.
     pub winter_store: f32,
+    /// The plant sleeps through the winter without leaves.
+    pub asleep: bool,
     pub saplings: u32,
 
     pub paused: bool,
@@ -220,6 +222,8 @@ pub fn gather(
     facts.me = me;
     facts.germination = world.germination();
     facts.limiting = words::limiting(met(&me));
+    facts.asleep = me.leaf_area < me.w_leaf + 0.01 && !(0.8..2.2).contains(&env.season) && world.species[me.species as usize].evergreen < 0.5
+        && facts.germination.is_none();
 
     last.wait -= time.delta_secs();
     let other_changed = view.inspected != last.inspected;
@@ -255,7 +259,7 @@ pub fn gather(
             health: me.health,
             loss: story.health_loss,
             sugar: me.sugar,
-            asleep: me.leaf_area < me.w_leaf + 0.01 && !(0.8..2.2).contains(&env.season) && world.species[me.species as usize].evergreen < 0.5,
+            asleep: facts.asleep,
             leafless: facts.germination.is_some(),
             met: met(&me),
             height: me.height,

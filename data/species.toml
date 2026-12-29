@@ -9,7 +9,7 @@ name = "Oak"
 latin = "Quercus robur"
 habitat = "loam"
 [species.traits]
-photosynthesis = 0.90
+photosynthesis = 0.83
 half_light = 0.35
 thirst = 0.26
 need_n = 0.27
@@ -29,14 +29,14 @@ adult_leaf = 16.0
 evergreen = 0.0
 frost = -1.0
 [species.genes]
-roots = 0.84
-leaves = 0.56
-depth = 0.51
+roots = 0.83
+leaves = 0.55
+depth = 0.52
 root_forks = 0.36
-height = 0.31
-branching = 0.32
+height = 0.32
+branching = 0.30
 fruit = 0.54
-reserve = 0.19
+reserve = 0.18
 
 [[species]]
 name = "Pine"
@@ -56,28 +56,28 @@ branch_angle = 1.25
 wood_cost = 255.0
 wood_strength = 1.2
 flood_tolerance = 0.15
-fruit_cost = 3.0
+fruit_cost = 4.0
 seed_sugar = 6.0
 seed_drift = 0.36
 adult_leaf = 13.0
 evergreen = 1.0
 frost = -30.0
 [species.genes]
-roots = 0.69
-leaves = 0.53
-depth = 0.30
-root_forks = 0.32
-height = 0.34
-branching = 0.31
-fruit = 0.68
-reserve = 0.79
+roots = 0.63
+leaves = 0.51
+depth = 0.33
+root_forks = 0.42
+height = 0.35
+branching = 0.33
+fruit = 0.65
+reserve = 0.86
 
 [[species]]
 name = "Birch"
 latin = "Betula pubescens"
 habitat = "peat"
 [species.traits]
-photosynthesis = 0.79
+photosynthesis = 0.76
 half_light = 0.60
 thirst = 0.31
 need_n = 0.20
@@ -97,11 +97,11 @@ adult_leaf = 12.0
 evergreen = 0.0
 frost = -2.5
 [species.genes]
-roots = 0.15
-leaves = 0.46
-depth = 0.05
-root_forks = 0.61
+roots = 0.10
+leaves = 0.47
+depth = 0.04
+root_forks = 0.57
 height = 0.62
-branching = 0.30
-fruit = 0.57
+branching = 0.27
+fruit = 0.53
 reserve = 0.25
