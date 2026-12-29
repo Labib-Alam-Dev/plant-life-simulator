@@ -14,11 +14,14 @@ pub use types::*;
 
 /// Ticks in a day. A tick is an hour of world time.
 pub const DAY: u32 = 24;
-/// Days the forest grows before the player's seed is planted.
-pub const FOREST_AGE: u32 = 50;
-/// It grows on until every species has this many adults to learn from, but no longer than `FOREST_AGE_MAX` days.
+/// Days in a season, as in `sim/weather.blood`, and in the four of a year. The year starts with spring.
+pub const SEASON: u32 = 10;
+pub const YEAR: u32 = 4 * SEASON;
+/// Days the forest grows before the player's seed is planted: whole years, so that every game starts in spring.
+pub const FOREST_AGE: u32 = 2 * YEAR;
+/// It grows for another year when not every species has this many adults to learn from.
 pub const TEACHERS: usize = 3;
-pub const FOREST_AGE_MAX: u32 = 90;
+pub const FOREST_AGE_MAX: u32 = 3 * YEAR;
 /// Saplings the player needs to win.
 pub const GOAL: u32 = 10;
 /// Most plants alive at once.
@@ -133,7 +136,7 @@ impl World {
             world.plants.iter().filter(|p| p.species as usize == k && p.stage == stage::ADULT).count() >= TEACHERS
         });
         for day in 0..FOREST_AGE_MAX {
-            if day >= FOREST_AGE && grown(self) { break }
+            if day >= FOREST_AGE && day.is_multiple_of(YEAR) && grown(self) { break }
             for _ in 0..DAY {
                 self.tick();
                 if !progress(day) { return false }
@@ -276,6 +279,34 @@ impl World {
             z += 0.75;
         }
         best
+    }
+
+    /// The weather over the next `days` days, from the day after today, each as its hours.
+    pub fn forecast(&self, days: u32) -> Vec<Vec<Env>> {
+        let tomorrow = self.env.tick / DAY + 1;
+        let hour = |tick| {
+            let mut env = Env { tick, ..self.env };
+            sim::weather(&mut env);
+            env
+        };
+        (tomorrow..tomorrow + days).map(|day| (day * DAY..(day + 1) * DAY).map(hour).collect()).collect()
+    }
+
+    /// Sunlight that the player's plant had better put by, or 0 when it can spend freely. A tree that drops its leaves
+    /// lives on its store from autumn until its new leaves are out, and makes those leaves of it.
+    pub fn winter_store(&self) -> f32 {
+        let Some(me) = self.player().filter(|p| p.is_alive()) else { return 0.0 };
+        let traits = &self.species[me.species as usize];
+        if traits.evergreen > 0.5 || me.shoots < 2 && me.leaf_area == 0.0 { return 0.0 }
+        let season = self.env.season;
+        let bare = self.env.tick - me.born > 10 * DAY && me.leaf_area < me.w_leaf * 1.5;
+        if (1.5..3.6).contains(&season) || (season >= 3.6 || season < 0.7) && bare {
+            // Wood and roots live on it through the winter, and then it turns into leaves.
+            let wood: f32 = self.live_nodes().iter().filter(|n| n.plant == self.env.player && n.kind == part::SHOOT).map(|n| n.radius * n.radius * n.length).sum();
+            15.0 + me.shoots as f32 * traits.leaf_max * 2.0 + me.root_length * 0.5 + wood * 90.0
+        } else {
+            0.0
+        }
     }
 
     /// Moves the world on by one hour.

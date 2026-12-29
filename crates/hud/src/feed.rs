@@ -42,6 +42,9 @@ struct Told {
     fruit: Option<u32>,
     seed: Option<u32>,
     branch: Option<u32>,
+    season: Option<usize>,
+    snow: Option<u32>,
+    hail: Option<u32>,
 }
 
 #[derive(Component)]
@@ -66,6 +69,10 @@ pub fn spot(parent: &mut ChildSpawnerCommands) {
 }
 
 fn listen(mut happened: MessageReader<Happened>, game: Res<Game>, mut feed: ResMut<Feed>) {
+    if let Some((words, tone)) = weather_news(&game.world, &mut feed.bypass_change_detection().told) {
+        feed.lines.push_back(Line { words, tone, left: LINE_TIME });
+        if feed.lines.len() > LINES { feed.lines.pop_front(); }
+    }
     for Happened(e) in happened.read() {
         if let Some((words, tone)) = tell(&game.world, e, &mut feed.told) {
             feed.lines.push_back(Line { words, tone, left: LINE_TIME });
@@ -81,12 +88,33 @@ fn due(last: &mut Option<u32>, now: u32, wait: u32) -> bool {
     yes
 }
 
+/// A new season, snow and hail.
+fn weather_news(world: &World, told: &mut Told) -> Option<(String, Tone)> {
+    let env = &world.env;
+    let me = world.player()?;
+    let season = words::season(env);
+    let before = told.season.replace(season);
+    if before.is_some_and(|b| b != season) {
+        return Some((words::season_news(season, world.species[me.species as usize].evergreen > 0.5).into(), Tone::Plain));
+    }
+    if env.hail > 0.0 && due(&mut told.hail, env.tick, DAY) { return Some(("Hail is tearing at the leaves".into(), Tone::Bad)) }
+    if env.snow > 0.0 && due(&mut told.snow, env.tick, DAY * 6) { return Some(("It is snowing. The ground stays warmer under the snow.".into(), Tone::Plain)) }
+    None
+}
+
 /// What to say about an event, or nothing when it isn't worth the player's attention.
 fn tell(world: &World, e: &world::Event, told: &mut Told) -> Option<(String, Tone)> {
     let now = world.env.tick;
     let say = |words: &str, tone| Some((words.to_string(), tone));
     if child_established(world, e) {
         return say(&format!("One of your seedlings is a sapling now, {} of {GOAL}", world.env.established), Tone::Good);
+    }
+    if e.kind == event::LIGHTNING {
+        let struck = world.plants.get(e.plant as usize)?;
+        if is_mine(world, e) { return say("Lightning struck your plant", Tone::Bad) }
+        let me = world.player()?;
+        let near = (struck.x - me.x).hypot(struck.z - me.z) < NEAR * 2.0;
+        return near.then(|| (format!("Lightning struck the {} near you", species()[struck.species as usize].name.to_lowercase()), Tone::Plain));
     }
     if is_mine(world, e) {
         let first = |last: &Option<u32>| last.is_none();

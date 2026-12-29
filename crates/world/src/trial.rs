@@ -75,7 +75,7 @@ impl Bot {
             if me.sugar < 9.0 || me.roots >= 12 { return }
         }
         // Enough left over for the night.
-        let spare = me.sugar - me.mean_upkeep * (10.0 + 40.0 * self.genes.reserve);
+        let spare = me.sugar - (me.mean_upkeep * (10.0 + 40.0 * self.genes.reserve)).max(world.winter_store());
         if spare < 1.0 { return }
         let mut share = 0.06 + 0.69 * self.genes.roots;
         if me.stage == stage::SEEDLING { share = share.max(0.4) }

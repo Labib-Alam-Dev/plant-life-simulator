@@ -1,5 +1,9 @@
-/// The sun, wind and rain. All of it follows from the world seed and the tick.
+/// The sun, the seasons and the weather. `update` follows from the world seed and the tick alone, so it can also tell
+/// what a coming hour will be like. `settle` moves on what builds up over time: snow on the ground and warmth in it.
 namespace plantsim.weather
+
+/// Days in one season. Four of them make a year, which begins with spring.
+pub const SEASON_DAYS: u32 = 10
 
 /// A value that drifts smoothly from hour to hour, 0 to 1.
 fn drift(seed: u32, t: f32) -> f32 {
@@ -8,42 +12,159 @@ fn drift(seed: u32, t: f32) -> f32 {
     plantsim.lerp(plantsim.chance(seed, i, 3), plantsim.chance(seed, i + 1, 3), plantsim.smooth(0.0, 1.0, t - f))
 }
 
+/// 1 at one point of the year, -1 half a year away from it. Both are counted in seasons.
+@inline
+fn yearly(season: f32, peak: f32) -> f32 { std.f32.cos((season - peak) * std.f32.PI / 2.0) }
+
+/// Rises from 0 to 1 and back again between two hours.
+@inline
+fn hump(hour: f32, from: f32, to: f32) -> f32 {
+    if hour <= from || hour >= to { 0.0 } else { std.f32.sin((hour - from) / (to - from) * std.f32.PI) }
+}
+
 pub fn update(mut env: plantsim.Env) {
     let hour = (env.tick % 24).to_f32()
     let day = env.tick / 24
-    let angle = (hour - 6.0) / 12.0 * std.f32.PI
-    let up = std.f32.sin(angle)
-    env.daylight = plantsim.clamp(up * 1.15, 0.0, 1.0)
-    let side = std.f32.cos(angle)
+    let t = env.tick.to_f32()
+    let long = SEASON_DAYS * 24
+    let season = (env.tick % (long * 4)).to_f32() / long.to_f32()
+    env.season = season
+    // Leaves turn and fall in autumn, and buds open again in the last days of winter.
+    env.dormant = if season > 3.6 { 1.0 - plantsim.smooth(3.6, 4.0, season) } else { plantsim.smooth(2.2, 2.8, season) }
+
+    // Summer days are long and the sun stands high. Winter days are short and low.
+    let half = 6.4 + 1.7 * yearly(season, 1.0)
+    let off = hour - 12.0
+    let away = std.f32.abs(off)
+    let turn = if away < half { away / half * 0.5 } else { 0.5 + (away - half) / (12.0 - half) * 0.5 } * std.f32.PI
+    let up = std.f32.cos(turn) * (if away < half { 0.82 + 0.18 * yearly(season, 1.0) } else { 1.0 })
+    let side = std.f32.sin(turn) * (if off < 0.0 { 1.0 } else { 0.0 - 1.0 })
     let size = std.f32.sqrt(side * side + up * up * 0.8 + 0.2)
     env.sun_x = side / size
     env.sun_y = up * 0.894 / size
     env.sun_z = 0.447 / size
 
-    // Most three-day spells have one wet day, so dry weeks happen but long droughts are rare.
+    // Now and then a hot, dry spell in summer or a bitter one in winter lasts four days.
+    let block = plantsim.chance(env.seed, day / 4, 111)
+    let ease = hump((env.tick % 96).to_f32(), 0.0 - 6.0, 102.0)
+    let hot = if block < 0.35 { plantsim.smooth(0.8, 1.1, season) * (1.0 - plantsim.smooth(1.9, 2.1, season)) * ease } else { 0.0 }
+    let bitter = if block < 0.40 { plantsim.smooth(2.9, 3.1, season) * (1.0 - plantsim.smooth(3.7, 3.9, season)) * ease } else { 0.0 }
+
+    // Most three-day spells have one wet day, so dry weeks happen but long droughts are rare. Autumn has more.
     let spell = day / 3
     let wet_day = (plantsim.chance(env.seed, spell, 107) * 3.0).to_u32()
     let raining = day % 3 == wet_day && plantsim.chance(env.seed, spell, 101) < 1.06 - 0.16 * env.harshness
-    let start = plantsim.chance(env.seed, day, 102) * 14.0
-    env.rain = if raining && hour >= start && hour < start + 9.0 { 0.5 + 0.5 * plantsim.chance(env.seed, day, 103) } else { 0.0 }
+    if !raining && plantsim.chance(env.seed, day, 108) < 0.22 * std.num.max(yearly(season, 2.5), 0.0) { raining = true }
+    if hot > 0.5 { raining = false }
+    // Summer rain is short, heavy and often comes with thunder.
+    let summery = plantsim.smooth(0.6, 1.0, season) * (1.0 - plantsim.smooth(2.0, 2.4, season))
+    let thundery = raining && plantsim.chance(env.seed, day, 109) < 0.6 * summery
+    let start = if thundery { 12.0 + plantsim.chance(env.seed, day, 102) * 5.0 } else { plantsim.chance(env.seed, day, 102) * 14.0 }
+    let lasts: f32 = if thundery { 6.0 } else { 9.0 }
+    let heavy = if thundery { 0.9 } else { 0.5 + 0.5 * plantsim.chance(env.seed, day, 103) }
+    let wet = if raining && hour >= start && hour < start + lasts { heavy } else { 0.0 }
+    env.thunder = if thundery { hump(hour, start - 1.0, start + lasts) * (0.5 + 0.5 * plantsim.chance(env.seed, day, 110)) } else { 0.0 }
+    env.hail = if thundery && plantsim.chance(env.seed, day, 112) < 0.4 && hour >= start + 1.0 && hour < start + 3.0 { 1.0 } else { 0.0 }
 
-    let t = env.tick.to_f32()
+    // Clouds gather before rain and thin out after it. In between they drift, most of all outside summer.
+    let near = if raining { plantsim.smooth(start - 5.0, start, hour) * (1.0 - plantsim.smooth(start + lasts, start + lasts + 5.0, hour)) } else { 0.0 }
+    let some = plantsim.smooth(0.45, 0.95, drift(env.seed + 9, t / 14.0)) * (0.65 - 0.2 * yearly(season, 1.2))
+    env.cloud = std.num.max(near, some * (1.0 - hot))
+
+    // Clear nights are cold and clear afternoons are warm.
+    let swing = std.f32.cos((hour - 15.0) / 12.0 * std.f32.PI) * plantsim.lerp(4.5, 1.8, env.cloud)
+    let front = (drift(env.seed + 11, t / 55.0) - 0.5) * 9.0
+    env.temperature = 11.3 + 11.5 * yearly(season, 1.2) + swing + front + hot * 8.0 - bitter * 7.0 - wet * 1.5
+
+    env.snow = if env.temperature < 1.0 { wet } else { 0.0 }
+    env.rain = if env.temperature < 1.0 { 0.0 } else { wet }
+
     let calm = 1.0 + 4.0 * drift(env.seed + 5, t / 9.0) + 1.5 * drift(env.seed + 6, t / 2.5)
-    let stormy = plantsim.chance(env.seed, day, 104) < 0.07
+    // Gales are most common in autumn.
+    let stormy = plantsim.chance(env.seed, day, 104) < 0.07 + 0.04 * yearly(season, 2.6)
     let storm = if stormy { std.f32.sin(hour / 24.0 * std.f32.PI) * (9.0 + 9.0 * plantsim.chance(env.seed, day, 105)) } else { 0.0 }
-    env.wind = calm + storm * env.harshness
+    env.wind = calm + std.num.max(storm, env.thunder * 8.0) * env.harshness
     let heading = (drift(env.seed + 8, t / 40.0) * 2.0 - 0.3) * std.f32.PI
     env.wind_x = std.f32.cos(heading)
     env.wind_z = std.f32.sin(heading)
+
+    // Fog lies on calm mornings, mostly in autumn and early spring.
+    let misty = plantsim.chance(env.seed, day, 106) < 0.16 + 0.24 * yearly(season, 2.7)
+    env.fog = if misty { hump(hour, 2.0, 11.0) * (1.0 - plantsim.smooth(3.5, 6.0, env.wind)) * (1.0 - wet) } else { 0.0 }
+
+    env.daylight = plantsim.clamp(up * 1.15, 0.0, 1.0) * (1.0 - 0.38 * env.cloud) * (1.0 - 0.25 * env.fog)
+}
+
+/// Snow piles up and melts, and the ground follows the air slowly.
+pub fn settle(mut env: plantsim.Env) {
+    let thaw = std.num.min(std.num.max(env.temperature, 0.0) * 0.006 + env.rain * 0.04, env.snow_cover)
+    env.melt = thaw
+    env.snow_cover = std.num.min(env.snow_cover - thaw + env.snow * 0.05, 1.0)
+    // Under snow the ground keeps its warmth.
+    env.ground_heat += (env.temperature - env.ground_heat) * 0.012 * (1.0 - 0.75 * env.snow_cover)
+}
+
+/// How fast living tissue works in this warmth: slowly in the cold, and faster in the heat.
+pub fn pace(env: plantsim.Env) -> f32 {
+    let warm = env.temperature * 0.4 + env.ground_heat * 0.6
+    plantsim.lerp(0.08, 1.0, plantsim.smooth(0.0 - 3.0, 14.0, warm)) + 0.25 * plantsim.smooth(24.0, 34.0, env.temperature)
+}
+
+/// How well leaves work in this warmth, 0 to 1.
+pub fn leaf_warmth(env: plantsim.Env) -> f32 {
+    plantsim.smooth(0.0 - 4.0, 9.0, env.temperature) * (1.0 - 0.45 * plantsim.smooth(29.0, 38.0, env.temperature))
+}
+
+/// How much water the air takes, 1 on a mild summer day.
+pub fn dryness(env: plantsim.Env) -> f32 {
+    (0.25 + 0.60 * plantsim.smooth(2.0, 20.0, env.temperature) + 0.45 * plantsim.smooth(25.0, 36.0, env.temperature)) * (1.0 - 0.5 * env.fog)
 }
 
 test "nights are dark and noon is bright" {
     let e = plantsim.test_env()
     e.tick = 12
     update(mut e)
-    assert e.daylight > 0.9
+    assert e.daylight > 0.5
     assert e.sun_y > 0.8
     e.tick = 24
     update(mut e)
     assert e.daylight == 0.0
+}
+
+test "the year turns" {
+    let e = plantsim.test_env()
+    let summer: f32 = 0.0
+    let winter: f32 = 0.0
+    let light: f32 = 0.0
+    let dark: f32 = 0.0
+    for tick in 0u32..960u32 {
+        e.tick = tick
+        update(mut e)
+        assert e.season >= 0.0 && e.season < 4.0
+        assert e.cloud >= 0.0 && e.cloud <= 1.0 && e.fog >= 0.0 && e.dormant >= 0.0 && e.dormant <= 1.0
+        assert e.rain == 0.0 || e.snow == 0.0
+        if tick / 240 == 1 {
+            summer += e.temperature
+            light += e.daylight
+        }
+        if tick / 240 == 3 {
+            winter += e.temperature
+            dark += e.daylight
+        }
+    }
+    assert summer / 240.0 > 16.0
+    assert winter / 240.0 < 4.0
+    assert light > dark * 1.8
+}
+
+test "snow lies in the cold and melts away" {
+    let e = plantsim.test_env()
+    e.temperature = 0.0 - 5.0
+    e.snow = 1.0
+    for _ in 0..12 { settle(mut e) }
+    assert e.snow_cover > 0.5
+    e.snow = 0.0
+    e.temperature = 9.0
+    for _ in 0..30 { settle(mut e) }
+    assert e.snow_cover == 0.0
 }

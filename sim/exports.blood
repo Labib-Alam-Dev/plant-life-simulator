@@ -4,7 +4,7 @@ namespace plantsim.exports
 
 /// Goes up whenever a function or shared struct changes, so Rust can refuse an old library.
 @export("plantsim_abi_version")
-pub fn abi_version() -> u32 { 6 }
+pub fn abi_version() -> u32 { 7 }
 
 fn fits(env: plantsim.Env, columns: u64, cells: u64) -> bool {
     let c = env.nx.to_u64() * env.nz.to_u64()
@@ -21,9 +21,14 @@ pub fn build(mut env: plantsim.Env, mut height: [f32], mut table: [f32], mut roc
         || potassium.len() != kind.len() || carbon.len() != kind.len() || patch.len() != kind.len() { return false }
     plantsim.terrain.build(env, mut height, mut table, mut rock, mut zone, mut kind, mut water, mut nitrogen, mut phosphorus, mut potassium, mut carbon,
         mut patches, mut patch)
+    env.ground_heat = 5.0
     plantsim.weather.update(mut env)
     true
 }
+
+/// Sets the sun and the weather to those of the hour in `env.tick`, and leaves snow and ground as they are.
+@export("plantsim_weather")
+pub fn weather(mut env: plantsim.Env) { plantsim.weather.update(mut env) }
 
 /// Moves the whole world on by one hour. False means the sizes don't match.
 @export("plantsim_tick")
@@ -37,6 +42,7 @@ pub fn tick(mut env: plantsim.Env, species: [plantsim.Species], mut plants: [pla
     env.tick += 1
     env.event_count = 0
     plantsim.weather.update(mut env)
+    plantsim.weather.settle(mut env)
     if env.tick % 3 == 0 { plantsim.soil.update(env, height, table, kind, mut water, mut nitrogen, mut phosphorus, mut potassium, 3.0) }
     plantsim.grow.mix_air(env, height, kind, mut carbon)
     if env.daylight > 0.0 && (env.tick % 2 == 0 || env.tick < 3) {
@@ -50,6 +56,7 @@ pub fn tick(mut env: plantsim.Env, species: [plantsim.Species], mut plants: [pla
     plantsim.grow.exchange(env, species, mut plants, mut nodes, table, light, mut water, mut nitrogen, mut phosphorus, mut potassium, mut carbon)
     plantsim.grow.balance(mut env, species, mut plants, mut events)
     plantsim.grow.grow(mut env, species, mut plants, mut nodes, height, kind, light, water, nitrogen, phosphorus, potassium, mut events)
+    if env.thunder > 0.0 { plantsim.grow.lightning(mut env, mut plants, height, mut events) }
     if env.tick % 6 == 0 { plantsim.grow.shape(mut env, species, mut plants, mut nodes, mut events) }
     if env.tick % 48 == 0 { plantsim.grow.pack(mut env, mut nodes) }
     plantsim.grow.sprout(mut env, mut plants, mut nodes, kind, light, water, mut events)

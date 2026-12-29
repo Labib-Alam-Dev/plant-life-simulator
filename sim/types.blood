@@ -32,6 +32,24 @@ pub struct Env {
     harshness: f32
     /// Goes up each time the node list is packed, which changes node indexes.
     packs: u32
+    /// Time of year from 0 up to 4: whole numbers are the first days of spring, summer, autumn and winter.
+    season: f32
+    /// Of the air and of the ground, in degrees Celsius.
+    temperature: f32
+    ground_heat: f32
+    /// 0 to 1.
+    cloud: f32
+    fog: f32
+    /// Falling snow, 0 to 1, in place of rain.
+    snow: f32
+    /// Snow lying on the ground, 0 to 1, and how much of it melted in the last hour.
+    snow_cover: f32
+    melt: f32
+    /// Strength of a thunderstorm, 0 to 1, and 1 while hail falls.
+    thunder: f32
+    hail: f32
+    /// 0 while plants grow, 1 in the depth of their winter sleep.
+    dormant: f32
 }
 
 /// Fixed traits of a species.
@@ -66,6 +84,10 @@ pub struct Species {
     seed_drift: f32
     /// Leaf area at which the plant can flower.
     adult_leaf: f32
+    /// 1 keeps its leaves in winter, 0 drops them in autumn.
+    evergreen: f32
+    /// Degrees Celsius below which frost kills its leaves.
+    frost: f32
 }
 
 /// A growth strategy. Every value is 0 to 1. The player's sliders and the evolved patterns are both this.
@@ -99,7 +121,7 @@ pub struct Plant {
     generation: u32
     born: u32
     died: u32
-    /// Why it died: 1 hunger, 2 thirst, 3 wind, 4 seed failed, 5 cut down.
+    /// Why it died: 1 hunger, 2 thirst, 3 wind, 4 seed failed, 5 cut down, 6 lightning.
     cause: u32
     /// Seeds let go, and children that became saplings.
     seeds: u32
@@ -204,7 +226,7 @@ pub struct Patch {
 }
 
 /// Something worth showing. `kind`: 1 sprouted, 2 became a sapling, 3 became an adult, 4 died, 5 branch broke,
-/// 6 seed released, 7 fruit set.
+/// 6 seed released, 7 fruit set, 9 struck by lightning, with `NONE` for a plant when it hit the ground. Rust adds 8.
 @repr(C) @derive(Copy)
 pub struct Event {
     kind: u32
@@ -275,5 +297,6 @@ pub fn ground_at(env: Env, height: [f32], x: f32, z: f32) -> f32 {
 pub fn test_env() -> Env {
     Env { seed: 5, tick: 0, nx: 16, ny: 24, nz: 16, cell: 0.5, node_count: 0, event_count: 0, player: NONE, established: 0,
         daylight: 0.0, sun_x: 0.0, sun_y: 1.0, sun_z: 0.0, wind_x: 1.0, wind_z: 0.0, wind: 0.0, rain: 0.0,
-        harshness: 1.0, packs: 0 }
+        harshness: 1.0, packs: 0, season: 0.0, temperature: 12.0, ground_heat: 8.0, cloud: 0.0, fog: 0.0, snow: 0.0,
+        snow_cover: 0.0, melt: 0.0, thunder: 0.0, hail: 0.0, dormant: 0.0 }
 }

@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use session::{Auto, Clock, Game, Overlay, View};
-use world::{Amounts, DAY, Germination, Move, NONE, Outcome, Patch, Plant, Refusal, World, event, stage};
+use world::{Amounts, DAY, Env, Germination, Move, NONE, Outcome, Patch, Plant, Refusal, World, event, stage};
 
 use crate::{
     menu::Choice,
@@ -10,7 +10,7 @@ use crate::{
     pick::Picking,
     settings::Settings,
     shape::{self, Cut, Shape},
-    words::{self, Danger, Need, Vitals},
+    words::{self, Danger, Need, Outlook, Vitals},
 };
 
 #[derive(Resource, Default)]
@@ -22,9 +22,11 @@ pub struct Facts {
     /// Days since the player's seed was planted, from 1.
     pub day: u32,
     pub hour: u32,
-    pub daylight: f32,
-    pub rain: f32,
-    pub wind: f32,
+    /// The season and the weather.
+    pub env: Env,
+    pub forecast: Vec<Outlook>,
+    /// Sunlight to put by for the winter, or 0.
+    pub winter_store: f32,
     pub saplings: u32,
 
     pub paused: bool,
@@ -199,7 +201,11 @@ pub fn gather(
     facts.tick = env.tick;
     facts.day = env.tick.saturating_sub(me.born) / DAY + 1;
     facts.hour = env.tick % DAY;
-    (facts.daylight, facts.rain, facts.wind) = (env.daylight, env.rain, env.wind);
+    if facts.env.tick / DAY != env.tick / DAY || facts.forecast.is_empty() {
+        facts.forecast = world.forecast(3).iter().map(|hours| words::outlook(hours)).collect();
+    }
+    facts.env = *env;
+    facts.winter_store = world.winter_store();
     facts.saplings = env.established;
     // A page pauses the game by itself, and the pause button shouldn't light up for that.
     facts.paused = clock.paused && !pages.is_open();
@@ -249,6 +255,7 @@ pub fn gather(
             health: me.health,
             loss: story.health_loss,
             sugar: me.sugar,
+            asleep: me.leaf_area < me.w_leaf + 0.01 && !(0.8..2.2).contains(&env.season) && world.species[me.species as usize].evergreen < 0.5,
             leafless: facts.germination.is_some(),
             met: met(&me),
             height: me.height,

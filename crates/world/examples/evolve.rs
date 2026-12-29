@@ -9,7 +9,7 @@
 
 use world::{trial::*, *};
 
-const DAYS: u32 = 130;
+const DAYS: u32 = 160;
 const SIZE: Size = Size::SMALL;
 const BROOD: usize = 12;
 const PARENTS: usize = 4;

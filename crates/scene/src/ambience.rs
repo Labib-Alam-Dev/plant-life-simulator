@@ -33,6 +33,10 @@ pub struct Uniform {
     pub cut: Vec4,
     /// Where the camera is.
     pub eye: Vec4,
+    /// Time of year from 0 up to 4, how far the leaves have turned, how much the plants sleep, and snow on the ground.
+    pub year: Vec4,
+    /// Falling snow, hail, ice on the water, and the light of a lightning flash.
+    pub fall: Vec4,
 }
 
 /// The buffer behind `Uniform`. Materials hold it directly, so that filling it each frame doesn't touch them.
@@ -48,13 +52,36 @@ pub struct Ambience {
     after: Sky,
     /// Land and tick that `after` came from.
     seen: (u32, u64),
+    /// Mist and thunder, 0 to 1.
+    fog: f32,
+    thunder: f32,
+    flash: f32,
+    since_flash: f32,
 }
 
 #[derive(Clone, Copy, Default)]
 struct Sky {
     sun: Vec3,
     wind: Vec2,
-    rain: f32,
+    /// Rain, falling snow, hail and thunder.
+    falling: Vec4,
+    /// Clouds, fog, snow on the ground and warmth in it.
+    air: Vec4,
+    season: f32,
+    dormant: f32,
+}
+
+impl Sky {
+    fn of(env: &world::Env) -> Self {
+        Self {
+            sun: vec3(env.sun_x, env.sun_y, env.sun_z),
+            wind: vec2(env.wind_x, env.wind_z) * env.wind,
+            falling: vec4(env.rain, env.snow, env.hail, env.thunder),
+            air: vec4(env.cloud, env.fog, env.snow_cover, env.ground_heat),
+            season: env.season,
+            dormant: env.dormant,
+        }
+    }
 }
 
 impl Ambience {
@@ -62,8 +89,26 @@ impl Ambience {
         vec3(self.now.wind.x, 0.0, self.now.wind.y) * self.now.wind.z
     }
 
-    pub fn rain(&self) -> f32 {
-        self.now.moment.z
+    /// Rain or snow in the air, 0 to 1.
+    pub fn falling(&self) -> f32 {
+        self.now.moment.z.max(self.now.fall.x)
+    }
+
+    /// How far trees have shed the leaves that they drop in autumn.
+    pub fn bare(&self) -> f32 {
+        self.now.year.z
+    }
+
+    /// How far leaves have turned yellow and brown.
+    pub fn turned(&self) -> f32 {
+        self.now.year.y
+    }
+
+    /// Lights up the sky, but not again within two seconds, however fast time runs: quick flicker can make people ill.
+    pub fn flash(&mut self, strength: f32) {
+        if self.since_flash < 2.0 { return }
+        self.since_flash = 0.0;
+        self.flash = strength;
     }
 }
 
@@ -123,7 +168,7 @@ fn follow_weather(
     let seen = (stage.land_id, stage.revision);
     if seen.0 != ambience.seen.0 { ambience.ready = false }
     if seen != ambience.seen || !ambience.ready {
-        let sky = Sky { sun: vec3(env.sun_x, env.sun_y, env.sun_z), wind: vec2(env.wind_x, env.wind_z) * env.wind, rain: env.rain };
+        let sky = Sky::of(env);
         ambience.before = if ambience.ready { ambience.after } else { sky };
         ambience.after = sky;
         ambience.seen = seen;
@@ -131,16 +176,37 @@ fn follow_weather(
     let part = clock.fraction.clamp(0.0, 1.0);
     let sun = ambience.before.sun.lerp(ambience.after.sun, part).normalize_or(Vec3::Y);
     let wind = ambience.before.wind.lerp(ambience.after.wind, part);
-    let rain = ambience.before.rain.lerp(ambience.after.rain, part);
+    let falling = ambience.before.falling.lerp(ambience.after.falling, part);
+    let air = ambience.before.air.lerp(ambience.after.air, part);
+    let rain = falling.x;
+    // The year starts again after winter.
+    let new_year = ambience.after.season < ambience.before.season;
+    let season = if new_year { ambience.after.season } else { ambience.before.season.lerp(ambience.after.season, part) };
+    let bare = ambience.before.dormant.lerp(ambience.after.dormant, part);
+    // Leaves turn before they fall. The ones that open in spring are green.
+    let turned = if season < 3.4 { smooth(1.85, 2.45, season) } else { 0.0 };
     let dt = time.delta_secs();
+    ambience.since_flash += dt;
+    // Now and then a flash behind the clouds.
+    if falling.w > 0.2 && ambience.since_flash > 5.0 && crate::texture::hash((time.elapsed_secs() * 3.0) as u32, 77) < 0.12 * falling.w {
+        ambience.flash(0.35);
+    }
+    ambience.flash *= (-dt.min(0.04) * 5.0).exp();
     // The ground dries far more slowly than it gets wet.
     let old = ambience.now;
     let wet = if ambience.ready { old.moment.y } else { rain };
     let wetness = if rain > wet { wet + (rain - wet) * (dt * 0.5).min(1.0) } else { wet - (wet - rain) * (dt * 0.04).min(1.0) };
     ambience.ready = true;
 
-    let cover = 0.22 + 0.78 * smooth(0.0, 0.5, rain);
-    let palette = palette(sun.y, smooth(0.0, 0.5, rain));
+    let cover = 0.12 + 0.88 * air.x.max(falling.w * 0.9);
+    let mut palette = palette(sun.y, overcast(cover), air.y);
+    let flash = ambience.flash;
+    // Thunderclouds shut out the light.
+    let gloom = 1.0 - 0.5 * falling.w;
+    palette.zenith *= gloom;
+    palette.horizon *= gloom;
+    palette.zenith += vec3(0.55, 0.62, 0.85) * flash * 0.3;
+    palette.horizon += vec3(0.60, 0.66, 0.85) * flash * 0.3;
     let moon = moon(sun);
     let speed = wind.length();
     let heading = wind.normalize_or(Vec2::X);
@@ -156,7 +222,10 @@ fn follow_weather(
         clearing: player.map_or(Vec4::ZERO, |(at, size)| at.extend((0.12 + size * 0.35).min(0.7))),
         cut: cut.plane(),
         eye: camera.translation.extend(if cut.open { 1.0 } else { 0.0 }),
+        year: vec4(season, turned, bare, air.z),
+        fall: vec4(falling.y, falling.z, smooth(0.5, -1.5, air.w), flash),
     };
+    (ambience.fog, ambience.thunder) = (air.y, falling.w);
 }
 
 /// The moon stands opposite the sun, held high enough to light the forest.
@@ -181,8 +250,13 @@ fn smooth(lo: f32, hi: f32, v: f32) -> f32 {
     crate::texture::smooth(lo, hi, v)
 }
 
+/// How grey a sky this full of clouds is.
+fn overcast(cover: f32) -> f32 {
+    smooth(0.35, 0.95, cover)
+}
+
 /// Colours of the sky and light for a sun this high, blended between hand-picked moments.
-fn palette(up: f32, overcast: f32) -> Palette {
+fn palette(up: f32, overcast: f32, mist: f32) -> Palette {
     // Height of the sun; zenith; horizon; direct light; its lux; ambient light; its strength.
     type Key = (f32, [f32; 3], [f32; 3], [f32; 3], f32, [f32; 3], f32);
     const KEYS: [Key; 7] = [
@@ -206,10 +280,10 @@ fn palette(up: f32, overcast: f32) -> Palette {
         zenith: zenith.lerp(grey * 0.72, overcast * 0.92),
         horizon: horizon.lerp(grey, overcast * 0.88),
         shine: mix(a.3, b.3).lerp(vec3(0.9, 0.95, 1.0), overcast * 0.6),
-        lux: (a.4 + (b.4 - a.4) * t) * (1.0 - overcast * 0.84),
+        lux: (a.4 + (b.4 - a.4) * t) * (1.0 - overcast * 0.92) * (1.0 - mist * 0.6),
         ambient: mix(a.5, b.5).lerp(vec3(0.9, 0.96, 1.0), overcast * 0.7),
         glow: (a.6 + (b.6 - a.6) * t) * (1.0 + overcast * 0.35),
-        fog: 0.0026 + 0.004 * smooth(0.35, 0.0, up.abs()) + overcast * 0.0055,
+        fog: 0.0026 + 0.004 * smooth(0.35, 0.0, up.abs()) + overcast * 0.0030 + mist * 0.030,
         night: smooth(0.0, -0.16, up),
     }
 }
@@ -227,7 +301,11 @@ fn shine(
 ) {
     let now = &ambience.now;
     queue.write_buffer(&shared, 0, bytemuck::bytes_of(now));
-    let palette = palette(now.sun.y, smooth(0.0, 0.5, now.moment.z));
+    let mut palette = palette(now.sun.y, overcast(now.sun.w), ambience.fog);
+    // Rain and snow hide what is far away, and snow on the ground throws light back up.
+    palette.fog += now.moment.z * 0.004 + now.fall.x * 0.012;
+    palette.lux *= 1.0 - 0.5 * ambience.thunder;
+    palette.glow = palette.glow * (1.0 - 0.42 * ambience.thunder) * (1.0 + now.year.w * 0.25 * (1.0 - palette.night)) + now.fall.w * 1500.0;
 
     // One light plays both sun and moon. It is dark when they swap.
     let (mut place, mut light) = sun.into_inner();
@@ -240,7 +318,7 @@ fn shine(
     ambient.brightness = palette.glow;
 
     let (eye, mut fog) = camera.into_inner();
-    fog.color = LinearRgba::from_vec3(palette.horizon * 0.92).into();
+    fog.color = LinearRgba::from_vec3(now.horizon.truncate() * 0.92).into();
     fog.directional_light_color = LinearRgba::from_vec3(palette.shine).with_alpha(if now.sun.y > 0.0 { 0.09 } else { 0.04 }).into();
     fog.directional_light_exponent = 12.0;
     // Seen from far above, the forest should still be clear.

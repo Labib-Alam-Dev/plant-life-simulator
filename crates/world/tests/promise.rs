@@ -3,7 +3,7 @@
 
 use world::{trial::*, *};
 
-const DAYS: u32 = 150;
+const DAYS: u32 = 160;
 
 #[test]
 fn copying_wins_and_the_wrong_way_loses() {

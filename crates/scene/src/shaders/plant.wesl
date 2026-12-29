@@ -1,6 +1,6 @@
 //! Wood, leaves, roots and undergrowth: swayed by the wind, lit softly from the sky.
 
-import package::shaders::ambience::{ambience, sway, dug_away, bend_normal};
+import package::shaders::ambience::{ambience, sway, dug_away, bend_normal, snow_on, withered, hash2, noise2, SNOW};
 import bevy_pbr::render::{mesh_functions, view_transformations::position_world_to_clip};
 
 @if(PREPASS_PIPELINE)
@@ -15,6 +15,7 @@ import bevy_pbr::render::{
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var detail: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var detail_sampler: sampler;
 /// How deep the bark is, 1 for leaves, 1 for undergrowth, and how much of its own light it gives off.
+/// Leaves that turn in autumn have 2 (oak) or 3 (birch) as their second, and 4 more on scenery, which sheds them here.
 /// For roots the third is minus the least radius they are drawn with, as a share of their distance.
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> traits: vec4<f32>;
 
@@ -32,7 +33,8 @@ fn vertex(packed: Vertex) -> VertexOutput {
         let near = distance(at.xz, clear.xz);
         let far = distance(at.xyz, ambience.eye.xyz);
         let keep = smoothstep(clear.w * 0.6, clear.w * 1.7, near) * smoothstep(46.0, 34.0, far);
-        at.y -= flex * (1.0 - keep) + 0.06 * step(keep, 0.02);
+        // Snow buries the lower part of it.
+        at.y -= flex * (1.0 - keep * (1.0 - 0.72 * ambience.year.w)) + 0.06 * step(keep, 0.02);
         at = vec4(at.xyz + sway(at.xyz, flex * 0.8, 0.0), 1.0);
     } else if traits.z < 0.0 {
         // For roots `flex` is the radius. Shadow passes have no normals, and roots need no wider shadows.
@@ -74,6 +76,24 @@ fn fragment(vertex: VertexOutput, @builtin(front_facing) is_front: bool) -> Frag
     var pbr = pbr_input_from_standard_material(in, is_front);
     pbr.material.base_color = alpha_discard(pbr.material.flags, pbr.material.alpha_cutoff, pbr.material.base_color);
 
+    let place = in.world_position.xyz;
+    let kind = traits.y - 4.0 * step(3.5, traits.y);
+    if traits.y > 3.5 && hash2(floor(place.xz * 3.0) + floor(place.y * 3.0) * 7.0) < ambience.year.z * 1.05 { discard; }
+    var skin = pbr.material.base_color.rgb;
+    if traits.z > 0.5 {
+        skin = withered(skin, max(ambience.year.y * 0.45, ambience.year.z * 0.80));
+    } else if kind > 1.5 {
+        // Every tree, and every twig on it, turns in its own time.
+        let own = 0.55 * noise2(place.xz * 0.16 + 9.0) + 0.45 * hash2(floor(place.xz * 2.5) + floor(place.y * 2.5) * 5.0);
+        let turned = smoothstep(own * 0.6, own * 0.6 + 0.4, ambience.year.y);
+        let light = dot(skin, vec3(0.30, 0.60, 0.10));
+        let gold = select(mix(vec3(2.7, 1.25, 0.22), vec3(1.9, 0.72, 0.20), own), mix(vec3(3.0, 2.15, 0.16), vec3(2.8, 1.65, 0.14), own), kind > 2.5);
+        skin = mix(skin, light * gold, turned);
+        // Young leaves are bright.
+        let young = smoothstep(3.6, 3.8, ambience.year.x) + smoothstep(0.7, 0.1, ambience.year.x);
+        skin = mix(skin, skin * vec3(1.35, 1.28, 0.75), min(young, 1.0) * 0.7);
+    }
+
     let bump = textureSample(detail, detail_sampler, in.uv);
     let wet = ambience.moment.y;
     if traits.y > 0.5 {
@@ -81,10 +101,14 @@ fn fragment(vertex: VertexOutput, @builtin(front_facing) is_front: bool) -> Frag
         pbr.world_normal = normalize(in.world_normal);
         pbr.N = pbr.world_normal;
         pbr.material.perceptual_roughness -= wet * 0.12;
+        let high = select(0.45 + 0.4 * pbr.N.y, 0.35 + 0.5 * clamp(in.uv_b.x * 5.0, 0.0, 1.0), traits.z > 0.5);
+        skin = mix(skin, SNOW * 0.9, snow_on(place, high) * 0.85);
+        pbr.material.base_color = vec4(skin, pbr.material.base_color.a);
     } else {
         pbr.N = bend_normal(pbr.N, in.world_position.xyz, in.uv, (bump.xy * 2.0 - 1.0) * traits.x);
         pbr.material.perceptual_roughness = mix(0.95, bump.z, min(traits.x, 1.0)) - wet * 0.35;
-        pbr.material.base_color = vec4(pbr.material.base_color.rgb * (1.0 - wet * 0.35), pbr.material.base_color.a);
+        let snowy = select(snow_on(place, pbr.N.y) , 0.0, traits.z < 0.0 || pbr.N.y < 0.1);
+        pbr.material.base_color = vec4(mix(skin * (1.0 - wet * 0.35), SNOW, snowy), pbr.material.base_color.a);
     }
     // More light comes from the sky than from the ground.
     pbr.diffuse_occlusion *= open * (0.72 + 0.28 * pbr.N.y);

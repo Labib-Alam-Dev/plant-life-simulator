@@ -23,6 +23,8 @@ The owner's rules for the design, from 2026-12-28:
   The soil is see-through, with 2 to 4 more layers visible behind the cut. The player's roots show as an X-ray wherever
   soil hides them, and everyone else's roots around flash the same way every 5 seconds. Bare roots look like themselves.
 - A day lasts 5 minutes at normal speed. The fastest speed is 50x.
+- There is a complete weather system and a season cycle. A year is 40 days, 10 to a season, starting in spring. Oak and
+  birch drop their leaves in autumn and live on saved sunlight until spring. Pine keeps its needles.
 - An Auto switch in the top bar plays the best known moves for the player's kind of tree.
 - Sunlight, carbon dioxide, water, nitrogen, phosphorus and potassium are the currency.
 - Minerals and springs lie in patches, at the depth where the habitat's own trees root. Pointing at one highlights it
@@ -68,6 +70,7 @@ later, and `git init` needs `--object-format=sha256` before fetching from it.
 - `powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1` makes a folder to double-click or share
 - `cargo test` runs every Rust test, and `cd sim && blood check && blood test` the Blood ones
 - `cargo run --release -p world --example watch` prints how a forest develops
+- `cargo run --release -p world --example year` prints a year of weather, day by day
 - `cargo run --release -p world --example contest` checks that copying mature trees wins and other patterns lose
 - `cargo run --release -p world --example pace` measures the days, and real time, to a first leaf, maturity and a win
 - `cargo run --release -p world --example takeover` checks how often auto mode wins, from the seed and partway through

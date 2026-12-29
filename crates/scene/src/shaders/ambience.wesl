@@ -19,6 +19,10 @@ struct Ambience {
     cut: vec4<f32>,
     /// Where the camera is, and 1 in the underground view.
     eye: vec4<f32>,
+    /// Time of year from 0 up to 4, how far the leaves have turned, how much the plants sleep, and snow on the ground.
+    year: vec4<f32>,
+    /// Falling snow, hail, ice on the water, and the light of a lightning flash.
+    fall: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<storage> ambience: Ambience;
@@ -101,4 +105,21 @@ fn bend_normal(n: vec3<f32>, at: vec3<f32>, uv: vec2<f32>, slope: vec2<f32>) -> 
     let b = across_y * dux.y + across_x * duy.y;
     let scale = inverseSqrt(max(max(dot(t, t), dot(b, b)), 1e-20));
     return normalize(n + (t * slope.x + b * slope.y) * scale);
+}
+
+/// How much snow lies on a surface that faces this way. `up` is the height of its normal.
+fn snow_on(at: vec3<f32>, up: f32) -> f32 {
+    let lying = ambience.year.w;
+    if lying < 0.01 { return 0.0; }
+    let ragged = noise2(at.xz * 3.1 + at.y * 1.7) * 0.6 + noise2(at.xz * 11.0 - at.y * 5.0) * 0.4;
+    let edge = 1.15 - lying * 1.05;
+    return smoothstep(edge - 0.12, edge + 0.12, up * 0.75 + ragged * 0.45) * min(lying * 4.0, 1.0);
+}
+
+const SNOW: vec3<f32> = vec3(0.80, 0.85, 0.92);
+
+/// Green turned to the colour of dead grass.
+fn withered(colour: vec3<f32>, by: f32) -> vec3<f32> {
+    let light = dot(colour, vec3(0.30, 0.55, 0.15));
+    return mix(colour, light * vec3(1.50, 1.12, 0.55), by);
 }

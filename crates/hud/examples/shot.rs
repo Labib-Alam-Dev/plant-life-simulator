@@ -1,6 +1,8 @@
 //! Opens a screen with a grown world, saves a picture of it and exits.
 //!
-//! `cargo run -p hud --example shot -- <screen> <width> <height> <file.png> [hour=11] [real] [bright]`
+//! `cargo run -p hud --example shot -- <screen> <width> <height> <file.png> [hour=11] [day=25] [look=snow] [real] [bright]`
+//! `day` is how many days the plant has lived, and the game starts in spring: 25 is autumn and 33 winter. `look` is the weather:
+//! clear, rain, snow, thunder or fog.
 //! Without `real` the plants are lines on plain land, dark or `bright`, because the real scene takes minutes to draw on
 //! a computer without a graphics card.
 //! It draws into an image, so it needs no display. Worlds are kept in /tmp/hud-worlds. Set HOME to an empty folder, so that your own
@@ -50,6 +52,10 @@ enum Do {
     /// Moves the world on by hours.
     Hours(u32),
     Change(fn(&mut Game, &mut View)),
+    /// Looks up into the trees from near the ground.
+    Low,
+    /// Lightning strikes behind the player's plant.
+    Bolt,
     /// Prints what the player's plant and view are set to.
     Report,
 }
@@ -78,6 +84,9 @@ fn scene(name: &str) -> Option<Scene> {
         "guide" => game(1, 0, false, &[Wait(4)]),
         "guide2" => game(1, 0, false, &[Act(Action::GuideNext), Act(Action::FindTeacher), Act(Action::Underground), Wait(10)]),
         "young" => game(1, 9, false, &[skip, Wait(10)]),
+        "sky" => game(1, 25, true, &[skip, Wait(10)]),
+        "bolt" => game(0, 55, true, &[skip, Wait(10), Low, Wait(12), Bolt]),
+        "low" => game(0, 25, true, &[skip, Low, Wait(14)]),
         "play" => game(1, 45, true, &[skip, Hours(4), Wait(10)]),
         "inspect" => game(1, 45, false, &[skip, Act(Action::FindTeacher), Wait(14)]),
         "oak" => game(0, 40, false, &[skip, Act(Action::FindTeacher), Act(Action::Underground), Wait(14)]),
@@ -132,6 +141,19 @@ fn raise(game: &mut Game, days: u32) {
         bot.play(&mut game.world);
     }
     game.revision += 1;
+}
+
+/// Weather for a picture.
+fn dress(env: &mut world::Env, look: &str) {
+    (env.rain, env.snow, env.fog, env.thunder, env.hail, env.cloud, env.wind) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.1, 2.5);
+    match look {
+        "clear" => {}
+        "rain" => (env.rain, env.cloud) = (0.8, 1.0),
+        "snow" => (env.snow, env.cloud, env.snow_cover, env.temperature, env.ground_heat) = (0.9, 0.95, 0.9, -3.0, -1.0),
+        "thunder" => (env.rain, env.cloud, env.thunder, env.wind) = (0.9, 1.0, 1.0, 11.0),
+        "fog" => (env.fog, env.cloud) = (1.0, 0.3),
+        _ => panic!("no weather called {look}"),
+    }
 }
 
 fn low_shoot(world: &World) -> Option<usize> {
@@ -193,8 +215,13 @@ fn main() {
     }
     let mut steps = vec![Do::Wait(if real { 25 } else { 40 })];
     if let Some(scene) = scene(name) {
-        let mut world = grown(scene.species, scene.days, scene.good);
+        let days = args.iter().find_map(|a| a.strip_prefix("day=")).map_or(scene.days, |d| d.parse().expect("a day"));
+        let mut world = grown(scene.species, days, scene.good);
         while world.env.tick % DAY != hour { world.tick() }
+        if let Some(look) = args.iter().find_map(|a| a.strip_prefix("look=")) {
+            dress(&mut world.env, look);
+            if look == "thunder" { steps.push(Do::Wait(6)) }
+        }
         let seed = world.env.seed;
         app.insert_resource(View { inspected: Some(world.env.player), ..default() });
         app.insert_resource(Game { outcome: world.outcome(), world, seed, revision: 0 });
@@ -216,7 +243,7 @@ fn main() {
             _ => panic!("no screen called {name}"),
         }
     }
-    if !matches!(steps.last(), Some(Do::Flash | Do::Quiet)) { steps.push(Do::Wait(4)) }
+    if !matches!(steps.last(), Some(Do::Flash | Do::Quiet | Do::Bolt)) { steps.push(Do::Wait(4)) }
     app.insert_resource(Script { steps, wait: 0, file: file.clone(), shot: false })
         .add_systems(First, follow.before(bevy::ecs::message::MessageUpdateSystems))
         .run();
@@ -297,9 +324,9 @@ fn follow(
     clock: Res<Clock>,
     window: Single<(Entity, &mut Window), With<PrimaryWindow>>,
     eye: Query<(&Camera, &GlobalTransform), With<SceneCamera>>,
-    scene: (Option<Res<Forest>>, Option<Res<Cut>>),
+    scene: (Option<Res<Forest>>, Option<Res<Cut>>, ResMut<CameraFocus>),
 ) {
-    let (forest, cut) = scene;
+    let (forest, cut, mut focus) = scene;
     if script.wait > 0 || (game.is_some() && forest.is_some_and(|f| !f.is_ready())) {
         script.wait = script.wait.saturating_sub(1);
         return;
@@ -400,6 +427,18 @@ fn follow(
                 }
                 if let Some(child) = child { happened.write(Happened(world::Event { kind: event::SAPLING, plant: child as u32, ..default() })); }
             }
+        },
+        Do::Low => {
+            focus.to_pitch = 0.07;
+            focus.to_distance = 9.0;
+            focus.to_focus.y += 3.2;
+        }
+        Do::Bolt => if let Some(game) = game {
+            let ahead = eye.single().unwrap().1.forward();
+            let me = game.world.player().unwrap();
+            let (x, z) = (me.x + ahead.x * 16.0, me.z + ahead.z * 16.0);
+            happened.write(Happened(world::Event { kind: event::LIGHTNING, plant: NONE, x, y: game.world.ground(x, z) + 8.0, z, value: 1.0 }));
+            script.wait = 0;
         },
         Do::Report => if let Some(game) = game {
             let me = game.world.player().unwrap();

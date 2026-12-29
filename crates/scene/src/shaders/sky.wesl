@@ -73,7 +73,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let bright = ambience.horizon.rgb * 0.62 + ambience.shine.rgb * lit * 0.62 * day * (1.0 - smoothstep(0.35, 1.0, cover) * 0.72)
             * smoothstep(-0.12, 0.25, ambience.sun.y + 0.06);
         let rim = pow(max(to_sun, 0.0), 8.0) * (1.0 - cloud) * 0.9 * day;
-        colour = mix(colour + beyond, bright * mix(1.0, 0.75 + 0.35 * wisp, cover) + ambience.shine.rgb * rim, cloud * 0.93);
+        // Thunderclouds are dark below, and light up from inside.
+        let storm = 1.0 - 0.45 * smoothstep(0.86, 1.0, cover) * step(ambience.fall.x, 0.05);
+        let flash = vec3(0.75, 0.82, 1.0) * ambience.fall.w * (0.5 + wisp);
+        colour = mix(colour + beyond, flash + storm * bright * mix(1.0, 0.75 + 0.35 * wisp, cover) + ambience.shine.rgb * rim, cloud * 0.93);
     } else {
         colour += beyond;
     }

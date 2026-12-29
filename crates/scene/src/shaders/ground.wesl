@@ -1,6 +1,6 @@
 //! The ground: soil and plant cover blended by habitat, with rain, puddles and the soil cut.
 
-import package::shaders::ambience::{ambience, dug_away, fbm, noise2, sky_colour};
+import package::shaders::ambience::{ambience, dug_away, fbm, noise2, hash2, sky_colour, withered, SNOW};
 import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_fragment::pbr_input_from_standard_material,
@@ -93,6 +93,21 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     colour = mix(colour, mix(vec3(0.018, 0.040, 0.012), vec3(0.065, 0.105, 0.028), smoothstep(0.3, 0.65, crowns)), wooded);
     slope *= 1.0 - smoothstep(25.0, 60.0, far) * 0.6;
 
+    // Grass and moss wither in autumn, and leaves lie under the trees until snow and rain take them.
+    let green = smoothstep(0.0, 0.035, colour.g - max(colour.r, colour.b) * 0.92);
+    let asleep = ambience.year.z;
+    colour = withered(colour, max(green * 0.85, 0.35 * wooded) * max(ambience.year.y * 0.4, asleep));
+    let fallen = smoothstep(2.15, 2.75, ambience.year.x) * smoothstep(3.7, 3.1, ambience.year.x) * (1.0 - wooded) * (1.0 - zone.y * 0.9);
+    if fallen > 0.0 {
+        let p = at.xz * 13.0 + vec2(noise2(at.xz * 7.0), noise2(at.zx * 7.0 + 5.0)) * 1.4;
+        let leaf = hash2(floor(p));
+        let shape = smoothstep(0.48, 0.34, distance(fract(p), vec2(0.5)));
+        let there = step(leaf, fallen * (0.18 + 0.55 * smoothstep(0.35, 0.65, patchy))) * shape;
+        let gold = mix(mix(vec3(0.42, 0.17, 0.035), vec3(0.55, 0.28, 0.05), hash2(floor(p) + 3.0)), vec3(0.52, 0.34, 0.05), zone.z);
+        colour = mix(colour, gold * (0.6 + 0.6 * hash2(floor(p) + 8.0)), there * smoothstep(38.0, 14.0, far) * 0.9);
+        colour = mix(colour, gold * 0.8, fallen * 0.22 * smoothstep(10.0, 36.0, far));
+    }
+
     // Rain darkens the ground, and water gathers in the low places of the bog.
     let wet = ambience.moment.y;
     let damp = clamp(wet * 0.9 + zone.z * 0.35, 0.0, 1.0);
@@ -117,12 +132,35 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr.material.emissive = vec4(sky_colour(vec3(mirror.x, abs(mirror.y), mirror.z)) * min(shiny * 1.8, 0.7) * open * water, 0.0);
     }
 
+    // Ice first, then snow on top of it.
+    let ice = water * ambience.fall.z;
+    if ice > 0.0 {
+        let crack = smoothstep(0.02, 0.0, abs(fbm(at.xz * 2.3 + 11.0, 4) - 0.47));
+        colour = mix(colour, vec3(0.30, 0.38, 0.43) + 0.25 * crack, ice * 0.75);
+        rough = mix(rough, 0.22, ice);
+        normal = normalize(mix(normal, vec3(0.0, 1.0, 0.0), ice));
+        pbr.material.emissive *= 1.0 - ice * 0.7;
+    }
+    let lying = ambience.year.w;
+    var snow = 0.0;
+    if lying > 0.0 {
+        // It gathers in the hollows first and melts from the bumps.
+        let deep = lying * 1.45 - 0.30 * height - 0.55 * fbm(at.xz * 0.7 + 60.0, 4) - 0.35 * (1.0 - n.y);
+        snow = smoothstep(0.02, 0.22, deep) * (1.0 - water * (1.0 - ambience.fall.z)) * mix(1.0, 0.75, wooded * smoothstep(0.35, 0.6, crowns));
+        let soft = fbm(at.xz * 1.6 + 20.0, 3);
+        colour = mix(colour, SNOW * (0.93 + 0.12 * soft), snow);
+        let dune = vec2(noise2(at.xz * 2.2) - 0.5, noise2(at.zx * 2.2 + 9.0) - 0.5) * 0.22;
+        normal = normalize(mix(normal, normalize(n + vec3(dune.x, 0.0, dune.y)), snow));
+        rough = mix(rough, 0.72, snow);
+        pbr.material.emissive *= 1.0 - snow;
+    }
+
     pbr.N = normal;
     pbr.material.base_color = vec4(colour, 1.0);
     pbr.material.perceptual_roughness = clamp(rough, 0.05, 1.0);
     pbr.material.reflectance = vec3(0.25 + 0.25 * damp);
     // The water already mirrors the sky, so ambient light must not shine on it again.
-    pbr.diffuse_occlusion *= (0.55 + 0.6 * smoothstep(0.1, 0.7, height)) * (1.0 - water);
+    pbr.diffuse_occlusion *= mix(0.55 + 0.6 * smoothstep(0.1, 0.7, height), 1.0, snow) * (1.0 - water * (1.0 - max(ambience.fall.z, snow)));
     pbr.specular_occlusion *= 1.0 - water;
 
     var out: FragmentOutput;

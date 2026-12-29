@@ -16,6 +16,8 @@ pub fn update(env: plantsim.Env, height: [f32], table: [f32], kind: [u8],
     let nz = env.nz.to_u64()
     let layer = nx * nz
     let most = env.ny.to_u64() - 1
+    // Nothing dries under snow.
+    let dry = plantsim.weather.dryness(env) * (1.0 - 0.9 * env.snow_cover)
     for c in 0..layer {
         let surface = std.num.min((height[c] / env.cell - 0.5).to_u64(), most)
         // Upwards from the lowest cell, so water falls one cell at a time.
@@ -68,13 +70,14 @@ pub fn update(env: plantsim.Env, height: [f32], table: [f32], kind: [u8],
             let sandy = kind[s] == plantsim.SOIL_SAND
             let soaks: f32 = if grassy { 0.05 } else if sandy { 0.06 } else { 0.075 }
             let thirsty: f32 = if grassy { 3.4 } else if sandy { 1.85 } else { 1.0 }
-            water[s] = std.num.min(water[s] + env.rain * soaks * hours, 1.0)
+            // Melted snow soaks in too. Fog leaves a little dew.
+            water[s] = std.num.min(water[s] + (env.rain * soaks + env.melt * 0.45 + env.fog * 0.004) * hours, 1.0)
             for d in 0u64..3u64 {
                 if surface > d {
                     let i = s - layer * d
                     if kind[i] != plantsim.SOIL_ROCK {
                         let share: f32 = if d == 0 { 0.016 } else if d == 1 { 0.007 } else { 0.003 }
-                        water[i] = water[i] * (1.0 - std.num.min(share * thirsty * (0.2 + env.daylight) * hours * env.harshness, 0.5))
+                        water[i] = water[i] * (1.0 - std.num.min(share * thirsty * (0.2 + env.daylight) * dry * hours * env.harshness, 0.5))
                         let litter: f32 = if d == 0 { 1.0 } else if d == 1 { 0.5 } else { 0.2 }
                         // The grass takes most of what rots.
                         if grassy { litter *= 0.35 }
